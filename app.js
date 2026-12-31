@@ -173,7 +173,7 @@ async function writeBackup() {
   const {id, has} = work, now = stateNow(), done = now === savedState;
   if (done ? !work.kept || work.done : now === work.kept && !work.done) return;   // nothing new
   const pics = [...new Set(S.pages.flatMap(p => p.objs.flatMap(o => [o.key, o.whole?.key]).filter(Boolean)))], files = [...docs];
-  const changes = S.pages.reduce((n, p) => n + tidy(p.objs).filter(o => !o.by && !o.on).length, 0);
+  const changes = S.pages.reduce((n, p) => n + tidy(p.objs).filter(o => !o.by && !o.on).length, 0) + new Set(S.pages.flatMap(p => Object.keys(p.fill || {}).map(k => p.src + k))).size;
   if (!work.free) await claim(id);
   await stored('readwrite', s => {
     for (const d of files) if (!has.has(d.id)) s('files').put({id: d.id, name: d.name, bytes: d.bytes});
@@ -281,7 +281,7 @@ async function readPdf(file, id = uid()) {
   // fontExtraProperties keeps each font's file and character map, so that edits can use the PDF's own fonts
   const pdf = await pdfjsLib.getDocument({...drawing, data: bytes.slice(), fontExtraProperties: true}).promise;
   lib.key = id;
-  return {id, name: file.name, bytes, pdf, lib};
+  return {id, name: file.name, bytes, pdf, lib, fields: await pdf.getFieldObjects().catch(() => null)};
 }
 
 async function pagesOf(src) {
@@ -359,7 +359,7 @@ function sizeSheet(p, sheet, k) {
 function newSheet() {
   const sheet = document.createElement('div');
   sheet.className = 'sheet';
-  sheet.innerHTML = '<div class="base"><div class="ink"></div><div class="lines"></div><div class="objs"></div><div class="hits"></div></div>';
+  sheet.innerHTML = '<div class="base"><div class="ink"></div><div class="lines"></div><div class="fields"></div><div class="objs"></div><div class="hits"></div></div>';
   return sheet;
 }
 
@@ -398,7 +398,8 @@ async function paint(v) {
   const vp = pg.getViewport({scale: want}), c = document.createElement('canvas');
   c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
   c.style.width = c.width / want + 'px'; c.style.height = c.height / want + 'px';   // one canvas pixel to one screen pixel
-  const task = v.task = pg.render({canvasContext: c.getContext('2d'), viewport: vp});
+  if (!v.fields) { v.fields = docs[p.src].fields ? await fieldsOf(pg) : []; if (v.fields.length) drawFields(page(p.id) || p); if (v.scale !== want) return; }
+  const task = v.task = pg.render({canvasContext: c.getContext('2d'), viewport: vp, ...(v.fields.length && {annotationMode: pdfjsLib.AnnotationMode.ENABLE_FORMS})});   // the fields themselves are inputs
   try { await task.promise; } catch (e) {
     if (e.name !== 'RenderingCancelledException') { console.error(e); toast('A page could not be drawn'); }
     return;
@@ -433,7 +434,7 @@ function layout() {            // match the DOM to S.pages
         }
         root.dataset.id = sheet.dataset.id = p.id;
         v = {id: p.id, main, root, sheet, watch: root, base: sheet.firstElementChild};
-        [v.ink, v.linesEl, v.objsEl, v.hitsEl] = v.base.children;
+        [v.ink, v.linesEl, v.fieldsEl, v.objsEl, v.hitsEl] = v.base.children;
         map.set(p.id, v);
         host.append(root);
         obs.observe(root);
@@ -441,7 +442,7 @@ function layout() {            // match the DOM to S.pages
       if (host.children[n] !== v.root) host.insertBefore(v.root, host.children[n]);
       v.k = v.main ? z : 116 / Math.max(...turned(p));
       sizeSheet(p, v.sheet, v.k);
-      if (v.main) { drawObjs(p); if (v.near) paint(v); } else { v.root.querySelector('.num').textContent = n + 1; drawThumb(p); }
+      if (v.main) { drawObjs(p); drawFields(p); if (v.near) paint(v); } else { v.root.querySelector('.num').textContent = n + 1; drawThumb(p); }
     });
   }
   bar();
@@ -451,6 +452,7 @@ function drawThumb(p) {
   const v = T.get(p.id);
   if (!v) return;
   v.objsEl.replaceChildren(...covers(p), ...p.objs.map(o => objEl(o, false)));
+  if (v.fields?.length) v.fieldsEl.replaceChildren(...v.fields.map(f => fieldEl(p, f, false)));
   v.root.classList.toggle('cur', p.id === cur);
 }
 
@@ -1312,6 +1314,7 @@ let drag = null;
 view.addEventListener('pointerdown', e => {
   if (e.button || e.clientX > view.getBoundingClientRect().left + view.clientWidth) return;
   if (comparing()) { compare(false); return; }
+  if (e.target.closest?.('.field')) { finish(); return; }
   const oe = e.target.closest?.('.o');
   if (editing && oe === editing.e) return;
   const sheet = e.target.closest?.('.sheet');
@@ -1522,10 +1525,11 @@ function compare(on) {         // show the pages as they were, with the changed 
   finish();
   $('app').classList.toggle('orig', on);
   $('cmp').setAttribute('aria-pressed', on);
+  S.pages.forEach(drawFields);
   props();
 }
 function ready() {             // what can be undone and compared, also while typing
-  $('cmp').disabled = !S.pages.some(p => tidy(p.objs).length);
+  $('cmp').disabled = !S.pages.some(p => p.fill || tidy(p.objs).length);
   $('undo').disabled = hi <= 0 && stateNow() === hist[hi];
 }
 function bar() {
@@ -1962,14 +1966,18 @@ async function build(flatten, pages = S.pages) {
     }
   }
   for (let i = own.length - 1; i >= 0; i--) out.removePage(i);
-  const fonts = {}, pics = {};
+  const fonts = {}, pics = {}, dropped = new Set();
   await loadScripts(pages.flatMap(p => p.objs.map(o => o.text || '')).join(''));
   for (const [n, p] of pages.entries()) {
     const pg = list[n] ? out.insertPage(n, list[n]) : out.insertPage(n, [p.w, p.h]);
+    const an = out.context.lookup(pg.node.get(N('Annots')));   // a copied field or link still names the page it was copied from
+    if (an instanceof PDFArray) for (const a of an.asArray()) { const d = out.context.lookup(a); if (d instanceof PDFDict) d.set(N('P'), pg.ref); }
     const vp = p.src < 0 ? null : (await docs[p.src].pdf.getPage(p.idx + 1)).getViewport({scale: 1});
     const toPdf = vp ? (x, y) => vp.convertToPdfPoint(x, y) : (x, y) => [x, p.h - y];
     const clean = covering(p) ? await cleanOut(out, pg.node, p) : null;
     clean?.save();
+    if (vp) dropFields(out, pg.node, p, vp).forEach(q => dropped.add(q));
+    if (p.fill && vp) await fillFields(out, pg.node, p, fonts, pics);
     for (const o of covered(p)) if ((!clean?.gone.has(o.id) || o.cover.struck)) for (const c of o.cover.parts) await write(out, pg, toPdf, {...c, r: o.cover.r, color: o.cover.color, t: 'white'}, fonts, pics);
     for (const o of p.objs) await write(out, pg, toPdf, o, fonts, pics);
     if (p.rot) pg.setRotation(PDFLib.degrees((pg.getRotation().angle + p.rot) % 360));
@@ -1990,18 +1998,19 @@ async function build(flatten, pages = S.pages) {
     }
   }
   await out.flush();
-  sweep(out);
+  sweep(out, dropped);
   return out.save({updateFieldAppearances: false});
 }
 
 /* pdf-lib keeps deleted pages inside the file. Remove everything that the remaining pages don't use. */
-function sweep(doc) {
-  const ctx = doc.context, keep = new Set(doc.getPages().map(p => p.ref.tag)), gone = new Set(), stop = new Set();
+function sweep(doc, dropped) {
+  const annotsOf = page => { const an = ctx.lookup(page.get(PDFName.of('Annots'))); return an instanceof PDFArray ? an.asArray().filter(a => a instanceof PDFRef).map(a => a.tag) : []; };
+  const ctx = doc.context, keep = new Set(doc.getPages().map(p => p.ref.tag)), gone = new Set(), stop = new Set(dropped);
   for (const [ref, o] of ctx.enumerateIndirectObjects()) if (o instanceof PDFPageLeaf && !keep.has(ref.tag)) {
     gone.add(ref.tag);
-    const an = ctx.lookup(o.get(PDFName.of('Annots')));
-    if (an instanceof PDFArray) for (const a of an.asArray()) if (a instanceof PDFRef) stop.add(a.tag);
+    annotsOf(o).forEach(a => stop.add(a));
   }
+  for (const p of doc.getPages()) annotsOf(p.node).forEach(a => stop.delete(a));   // copying a page leaves a second copy behind that names the same fields
   // form fields whose every box was on a deleted page go too, with what was typed in them
   const Kids = PDFName.of('Kids'), prune = list => {
     for (let i = list.size() - 1; i >= 0; i--) {
@@ -2175,7 +2184,7 @@ if (innerWidth < 760) $('app').classList.add('nopages');
 
 addEventListener('keydown', e => {
   if ($('app').hidden || document.querySelector('dialog[open]')) return;
-  const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey, typing = e.target.isContentEditable || (/INPUT|SELECT/.test(e.target.tagName) && e.target.type !== 'checkbox');
+  const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey, typing = e.target.isContentEditable || (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && !/checkbox|radio/.test(e.target.type));
   if (mod && k === 's') { e.preventDefault(); return openSave(); }
   if (mod && (k === 'f' || k === 'h')) { e.preventDefault(); return openFind(); }
   if (crop && (k === 'escape' || k === 'enter')) { e.preventDefault(); return endCrop(k === 'enter'); }
@@ -2211,7 +2220,7 @@ addEventListener('keydown', e => {
   if (t) { e.preventDefault(); setTool(t[0]); }
 });
 addEventListener('paste', e => {
-  if ($('app').hidden || editing || document.querySelector('dialog[open]') || /INPUT/.test(e.target.tagName)) return;
+  if ($('app').hidden || editing || document.querySelector('dialog[open]') || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
   const f = [...e.clipboardData.files].find(f => f.type.startsWith('image/'));
   if (f) placeImage(f); else if (clip) { addObj(page(cur), copyOf(clip)); clip.x += 12; clip.y += 12; }
 });

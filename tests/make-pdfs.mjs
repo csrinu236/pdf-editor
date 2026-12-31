@@ -37,6 +37,16 @@ if (want('form')) {            // fields to fill in
   label('I agree', 624); form.createCheckBox('agree').addToPage(p, {x: 160, y: 620, width: 16, height: 16});
   label('Colour', 584); const c = form.createRadioGroup('colour'); c.addOptionToPage('red', p, {x: 160, y: 580, width: 16, height: 16}); c.addOptionToPage('blue', p, {x: 200, y: 580, width: 16, height: 16});
   label('Country', 544); const s = form.createDropdown('country'); s.addOptions(['India', 'Nepal', 'Bhutan']); s.addToPage(p, {x: 160, y: 538, width: 140, height: 22, font: f});
+  // page 2: the name again, one box for each digit, a sum on the right, a locked field, a list; page 3 is stored sideways
+  const q = d.addPage([595.28, 841.89]), on = (field, y, w = 240, h = 22) => field.addToPage(q, {x: 160, y, width: w, height: h, font: f});
+  on(name, 738);
+  const pin = form.createTextField('pin'); pin.setMaxLength(6); pin.enableCombing(); on(pin, 698, 120);
+  const sum = form.createTextField('sum'); sum.setAlignment(2); on(sum, 658, 120);
+  const no = form.createTextField('locked'); no.setText('Fixed'); no.enableReadOnly(); on(no, 618);
+  const l = form.createOptionList('days'); l.addOptions(['Monday', 'Tuesday', 'Friday']); l.enableMultiselect(); on(l, 540, 120, 60);
+  const t = d.addPage([595.28, 841.89]); t.setRotation(L.degrees(90));
+  const side = form.createTextField('side'); side.addToPage(t, {x: 200, y: 100, width: 200, height: 24, font: f, rotate: L.degrees(90)});
+  const turned = form.createTextField('turned'); turned.addToPage(t, {x: 200, y: 400, width: 200, height: 24, font: f});   // stands on its side on the screen
   await save('form', d);
 }
 if (want('symbols')) {         // fonts that the PDF names but doesn't bring along
