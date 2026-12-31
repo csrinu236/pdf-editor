@@ -19,6 +19,7 @@ export async function launch({scale = 1, size = '1366,900', url = EDITOR, profil
   if (!CHROME) throw Error('No Chrome found. Set CHROME=/path/to/chrome');
   const own = !profile, dir = profile || fs.mkdtempSync(path.join(os.tmpdir(), 'pdf-editor-test-'));
   const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--disable-background-timer-throttling', `--window-size=${size}`, `--force-device-scale-factor=${scale}`, 'about:blank'], {stdio: ['ignore', 'ignore', 'pipe'], detached: true});
+  process.once('exit', () => { try { process.kill(-proc.pid, 'SIGKILL'); if (own) fs.rmSync(dir, {recursive: true, force: true, maxRetries: 10}); } catch { /* closed already */ } });   // also after a crash
   const ws = await new Promise((ok, no) => {
     let out = '';
     proc.stderr.on('data', d => { out += d; const m = out.match(/ws:\/\/\S+/); if (m) ok(m[0]); });

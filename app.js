@@ -408,9 +408,11 @@ async function paint(v) {
   v.ink.replaceChildren(c);
   v.canvas = c;
   if (v.main && !v.lines) {
+    v.read = p.ocr?.id;
     v.lines = await linesFor(p); drawLines(p);
-    ({rules: v.rules, pics: v.pics} = await marksOf(pg));
+    ({rules: v.rules, pics: v.pics, art: v.art} = await marksFor(p));
     if (v.pics.length) drawLines(p);
+    scanBar(page(p.id) || p);
   }
 }
 
@@ -442,6 +444,7 @@ function layout() {            // match the DOM to S.pages
       if (host.children[n] !== v.root) host.insertBefore(v.root, host.children[n]);
       v.k = v.main ? z : 116 / Math.max(...turned(p));
       sizeSheet(p, v.sheet, v.k);
+      if (v.main && v.lines && v.read !== p.ocr?.id) reread(p);
       if (v.main) { drawObjs(p); drawFields(p); if (v.near) paint(v); } else { v.root.querySelector('.num').textContent = n + 1; drawThumb(p); }
     });
   }
@@ -562,7 +565,8 @@ async function loadOwn(pg, lib, name, fam, b, i) {
 
 /* ---------- existing text ---------- */
 
-const linesFor = async p => p.src < 0 ? [] : findLines(await docs[p.src].pdf.getPage(p.idx + 1), docs[p.src].lib);
+const linesFor = async p => p.src < 0 ? [] : withRead(p, await findLines(await docs[p.src].pdf.getPage(p.idx + 1), docs[p.src].lib));   // with what was read from a scan
+const marksFor = async p => { const m = await marksOf(await docs[p.src].pdf.getPage(p.idx + 1)); return p.ocr ? {...m, rules: [...m.rules, ...p.ocr.rules]} : m; };
 const lineCache = new Map();
 async function findLines(pg, lib) {
   if (lineCache.has(pg)) return lineCache.get(pg);
@@ -601,7 +605,13 @@ async function findLines(pg, lib) {
     out.push(L);
   }
   await loadScripts(out.map(L => L.text).join(''));
-  for (const L of out) L.own = await ownFont(pg, lib, L.fontName, L.font, L.b, L.i);
+  const ol = await pg.getOperatorList(), hidden = [];
+  if (ol.fnArray.some((f, i) => f === pdfjsLib.OPS.setTextRenderingMode && ol.argsArray[i][0] === 3)) lettersOf(ol, vp.transform, name => { try { return pg.commonObjs.get(name); } catch { return null; } }, (font, at, mid, unseen) => {
+    if (unseen) { const L = out.find(L => { const [x, y] = rot(at[0] - L.x, at[1] - L.y, -L.r); return font === L.fontName && Math.abs(y) < L.size * .2 && x > -L.size * .1 && x < L.w; }); if (L && !hidden.includes(L)) hidden.push(L); }
+    return false;
+  });
+  if (hidden.length) { const {font, k} = fitFont(hidden); for (const L of hidden) { L.font = font; L.size *= clamp(k, .7, 1.4); } }   // invisible text over a scan: its font says nothing, and often has no visible letters
+  for (const L of out) L.own = hidden.includes(L) ? '' : await ownFont(pg, lib, L.fontName, L.font, L.b, L.i);
   lineCache.set(pg, out);
   return out;
 }
@@ -692,7 +702,7 @@ const through = (m, [x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y 
 async function findMarks(pg) {
   const O = pdfjsLib.OPS, mul = pdfjsLib.Util.transform, view1 = pg.getViewport({scale: 1}), start = view1.transform, rules = [], pics = [], stack = [];
   const {fnArray, argsArray} = await pg.getOperatorList();
-  let g = {m: start, lw: 1, alpha: 1, mask: false, clips: []}, path = [], segs = [], clip = '';
+  let g = {m: start, lw: 1, alpha: 1, mask: false, clips: []}, path = [], segs = [], clip = '', dots = 0;   // dots: how many pixels a big picture has per point
   const push = () => { stack.push(g); g = {...g}; }, pop = () => { if (stack.length) g = stack.pop(); };
   const at = q => through(g.m, q);
   const fill = () => { for (const l of path) if (!l.curved && l.length > 1) { const b = extent(l.map(at)), w = b[2] - b[0], h = b[3] - b[1]; if (Math.min(w, h) <= 3 && Math.max(w, h) > 3 * Math.min(w, h)) rules.push(b); } };
@@ -717,6 +727,7 @@ async function findMarks(pg) {
     const local = q => rot(...q, -r), b = extent([[0, 0], [1, 0], [0, 1], [1, 1]].map(q => local(at(q))));
     for (const c of g.clips) { const e = extent(c.pts), k = extent([[e[0], e[1]], [e[2], e[1]], [e[0], e[3]], [e[2], e[3]]].map(q => local(through(c.m, q)))); b[0] = Math.max(b[0], k[0]); b[1] = Math.max(b[1], k[1]); b[2] = Math.min(b[2], k[2]); b[3] = Math.min(b[3], k[3]); }
     const w = b[2] - b[0], h = b[3] - b[1], [ax, ay] = rot(b[0], b[1], r);
+    if (w * h > .3 * view1.width * view1.height) dots = Math.max(dots, W / x, H / y);
     if (w < 6 || h < 6 || w * h > .85 * view1.width * view1.height) return;   // specks, and scans of the whole page
     pics.push({...what, W, H, m, clips: g.clips, alpha: g.alpha, r, x: ax, y: ay, w, h, dense: Math.max(W / x, H / y)});
   };
@@ -760,7 +771,7 @@ async function findMarks(pg) {
     }
   }
   const art = fnArray.some(f => [O.fill, O.eoFill, O.stroke, O.closeStroke, O.fillStroke, O.eoFillStroke, O.closeFillStroke, O.closeEOFillStroke, O.shadingFill].includes(f) || /^paint.*Image/.test(Object.keys(O).find(k => O[k] === f)));
-  return {rules, pics, art};
+  return {rules, pics, art, dots};
 }
 
 /* ---------- photos that are already in the PDF ---------- */
@@ -835,7 +846,7 @@ async function editPic(p, n, dx = 0, dy = 0) {   // turn a photo of the PDF into
       pic.key = await assetFrom(c, solid && c.width * c.height > 3e5);
       await new Promise(r => { const i = new Image(); i.onload = i.onerror = r; i.src = assets[pic.key].url; });   // no flicker when it takes over
     }
-    v.rules = (await marksOf(pg)).rules;
+    v.rules = (await marksFor(p)).rules;
     if (page(p.id) !== p || p.objs.some(o => o.pic === n)) return;
     finish();
     const {x, y, w, h, r} = pic, o = {id: uid(), t: 'img', pic: n, key: pic.key, x, y, w, h, r, cover: {r, color: pic.color, parts: [{x, y, w, h}]}};
@@ -990,9 +1001,10 @@ function patch(v, p, L, rules, color) {
 
   let parts = [[s0, t0, s1, t1]], struck = false;
   const lean = Math.abs(L.r % 90);
-  if (lean < 1 || lean > 89) for (const [ax, ay, bx, by] of rules) {
-    const a = local(ax, ay), b = local(bx, by), pad = .08;
-    const r0 = Math.min(a[0], b[0]), r1 = Math.max(a[0], b[0]), q0 = Math.min(a[1], b[1]), q1 = Math.max(a[1], b[1]), flat = r1 - r0 > q1 - q0, mid = (q0 + q1) / 2;
+  for (const [ax, ay, bx, by, ...real] of rules) {
+    if (!real.length && lean >= 1 && lean <= 89) continue;
+    const a = real.length ? local(real[0], real[1]) : local(ax, ay), b = real.length ? local(real[2], real[3]) : local(bx, by), pad = real.length ? .4 : .08, half = real[4] || 0, lies = Math.abs(a[0] - b[0]) > Math.abs(a[1] - b[1]);   // a line in a scan: its real position, and softer edges
+    const r0 = Math.min(a[0], b[0]) - (lies ? 0 : half), r1 = Math.max(a[0], b[0]) + (lies ? 0 : half), q0 = Math.min(a[1], b[1]) - (lies ? half : 0), q1 = Math.max(a[1], b[1]) + (lies ? half : 0), flat = r1 - r0 > q1 - q0, mid = (q0 + q1) / 2;
     if (r1 < s0 || r0 > s1 || q1 < t0 || q0 > t1) continue;
     if (flat && mid > -z * .6 && mid < -z * .12 && r0 > -z * .2 && r1 < L.w + z * .2) { struck = true; continue; }   // struck through: goes with the text
     let seen = 0, all = 0;
@@ -1111,7 +1123,7 @@ function tooLong(p, o) {       // does the line now run off the page?
 async function editLine(p, n) {
   const v = V.get(p.id);
   if (!v.canvas || !v.lines?.[n]) return;
-  v.rules = (await marksOf(await docs[p.src].pdf.getPage(p.idx + 1))).rules;
+  v.rules = (await marksFor(p)).rules;
   if (page(p.id) !== p) return;
   const had = p.objs.find(o => o.line === n);
   if (had) { if (had.text) startEdit(p, had); return; }   // it became an object just now, because the paragraph was wrapped again
@@ -1333,10 +1345,6 @@ view.addEventListener('pointerdown', e => {
       finish();
       if (le) drag = {mode: 'line', p, n: +le.dataset.n, s0, sheet};
       else if (pe) drag = {mode: 'pic', p, n: +pe.dataset.n, s0, sheet};
-      else if (V.get(p.id).lines?.length === 0 && p.src >= 0 && !p.objs.length && !docs[p.src].told) {
-        docs[p.src].told = true;
-        toast('This page has no text to edit; it may be a scan. Use White out and Add text instead.');
-      }
       return;
     }
   } else {
@@ -1932,10 +1940,10 @@ async function cleanOut(doc, node, p) {   // returns the ids of the objects whos
   const olds = p.objs.filter(o => o.cover && o.line != null).map(o => lines[o.line]), whites = p.objs.filter(o => o.t === 'white'), photos = p.objs.filter(o => o.cover && o.pic != null);
   const veiled = new Set();    // lines with invisible text: what one sees there is a picture, and that stays
   const shows = lettersOf(await pg.getOperatorList(), start, name => { try { return pg.commonObjs.get(name); } catch { return null; } }, (font, at, mid, unseen) =>
-    olds.some(L => { const [x, y] = rot(at[0] - L.x, at[1] - L.y, -L.r), hit = font === L.fontName && Math.abs(y) < L.size * .2 && x > -L.size * .1 && x < L.w - L.size * .01; if (hit && unseen) veiled.add(L); return hit; })
+    olds.some(L => { if (L.ocr) return false; const [x, y] = rot(at[0] - L.x, at[1] - L.y, -L.r), hit = font === L.fontName && Math.abs(y) < L.size * .2 && x > -L.size * .1 && x < L.w - L.size * .01; if (hit && unseen) veiled.add(L); return hit; })
     || whites.some(o => { const [x, y] = rot(mid[0] - o.x, mid[1] - o.y, -o.r); return x > 0 && y > 0 && x < o.w && y < o.h; }));
   const r = rewrite(doc, node, start, shows, photos.map(o => pics[o.pic]));
-  return r && {save: r.save, gone: new Set([...p.objs.filter(o => o.cover && o.line != null && !veiled.has(lines[o.line])), ...photos.filter(o => r.found.has(pics[o.pic])), ...whites].map(o => o.id))};
+  return r && {save: r.save, gone: new Set([...p.objs.filter(o => o.cover && o.line != null && !veiled.has(lines[o.line]) && !lines[o.line]?.ocr), ...photos.filter(o => r.found.has(pics[o.pic])), ...whites].map(o => o.id))};
 }
 const covering = p => p.src >= 0 && p.objs.some(o => o.cover || o.t === 'white');
 async function leftover(p) {   // is something still in the file under a cover or a white-out, that only a picture of the page would remove?
@@ -1979,6 +1987,7 @@ async function build(flatten, pages = S.pages) {
     if (vp) dropFields(out, pg.node, p, vp).forEach(q => dropped.add(q));
     if (p.fill && vp) await fillFields(out, pg.node, p, fonts, pics);
     for (const o of covered(p)) if ((!clean?.gone.has(o.id) || o.cover.struck)) for (const c of o.cover.parts) await write(out, pg, toPdf, {...c, r: o.cover.r, color: o.cover.color, t: 'white'}, fonts, pics);
+    if (p.ocr && vp) await writeRead(out, pg, toPdf, p, fonts);
     for (const o of p.objs) await write(out, pg, toPdf, o, fonts, pics);
     if (p.rot) pg.setRotation(PDFLib.degrees((pg.getRotation().angle + p.rot) % 360));
   }

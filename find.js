@@ -17,7 +17,7 @@ async function runsOf(p) {     // the text of a page as it is now: a list of {id
     if (run.text.trim()) out.push(run);
   };
   if (p.src >= 0) {
-    const pg = await docs[p.src].pdf.getPage(p.idx + 1), lines = await linesFor(p), {rules} = await marksOf(pg);
+    const pg = await docs[p.src].pdf.getPage(p.idx + 1), lines = await linesFor(p), {rules} = await marksFor(p);
     for (const para of parasOf(lines, rules, p)) {
       const list = [], at = o => { const [dx, dy] = rot(0, baseline(o) * o.size, o.r); return rot(o.x + dx, o.y + dy, -para.r)[0]; };
       const count = Math.max(para.rows.length, ...own.filter(o => o.at?.[0] === para.id).map(o => o.at[1] + 1));
@@ -73,7 +73,8 @@ async function findAll() {
 const ticked = () => search.list.filter(m => !search.off.has(m.key));
 function showFound(re = pattern(), any = true) {
   const {list} = search, pages = new Set(list.map(m => m.page)).size;
-  $('findInfo').textContent = !re ? '' : list.length ? `${list.length} match${list.length > 1 ? 'es' : ''} on ${pages} page${pages > 1 ? 's' : ''}` : any ? 'No matches' : 'There is no text in this PDF. If it is a scan, read its text first.';
+  $('findInfo').textContent = !re ? '' : list.length ? `${list.length} match${list.length > 1 ? 'es' : ''} on ${pages} page${pages > 1 ? 's' : ''}` : any ? 'No matches' : 'There is no text in this PDF. ';
+  if (re && !list.length && !any && S.pages.some(p => V.get(p.id)?.art)) { const b = document.createElement('button'); b.textContent = 'Read the scanned pages'; b.onclick = () => openRead(); $('findInfo').append(b); }
   $('findList').replaceChildren(...list.map((m, i) => {
     const li = document.createElement('li'), box = document.createElement('input'), go = document.createElement('button'), mark = document.createElement('mark'), small = document.createElement('small');
     box.type = 'checkbox'; box.checked = !search.off.has(m.key); box.setAttribute('aria-label', `Replace match ${i + 1}`);

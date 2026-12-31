@@ -1,5 +1,6 @@
 /* Makes the sample PDFs in tests/pdfs. They are kept in the repository, so this is only needed to change them: npm run make-pdfs */
 import {createRequire} from 'node:module';
+import path from 'node:path';
 import fs from 'node:fs';
 import {launch, pdf} from './browser.mjs';
 
@@ -81,7 +82,7 @@ const web = {
     <figure><img src="PHOTO">Figure 1: the hill<br>behind the house</figure><img src="PHOTO"><p>This is not a caption but the start of a paragraph that goes on for some lines under the photo, so it has to stay where it is when the photo is moved.</p>`,
   scan: `<style>@page{size:A4;margin:0}body{margin:0}img{width:210mm;height:297mm;display:block}</style><img src="SCAN">`
 };
-if ([...Object.keys(web), 'read'].some(want)) {
+if ([...Object.keys(web), 'read', 'paper'].some(want)) {
   const b = await launch({url: 'about:blank'}).catch(e => { throw e; });
   const [photo, scan] = await b.run(() => {
     const make = (w, h, f, type) => { const c = document.createElement('canvas'); c.width = w; c.height = h; f(c.getContext('2d')); return c.toDataURL(type, .9); };
@@ -98,6 +99,25 @@ if ([...Object.keys(web), 'read'].some(want)) {
   for (const [name, html] of Object.entries(web)) if (want(name)) {
     await b.run(h => { document.open(); document.write('<!doctype html>' + h); document.close(); return new Promise(r => { onload = r; setTimeout(r, 1500); }); }, html.replaceAll('PHOTO', photo).replace('SCAN', scan));
     fs.writeFileSync(pdf(name), Buffer.from((await b.send('Page.printToPDF', {preferCSSPageSize: true, printBackground: true})).data, 'base64'));
+  }
+  if (want('paper')) {         // a real-looking scan: crooked, a bit dirty, with a table and Telugu
+    const te = fs.readFileSync(path.join(path.dirname(pdf('x')), '../../lib/data/telugu.js'), 'utf8').match(/"te.ttf":"([^"]+)"/)[1];
+    await b.send('Emulation.setDeviceMetricsOverride', {width: 794, height: 1123, deviceScaleFactor: 2.1, mobile: false});
+    await b.run(te => { document.open(); document.write(`<!doctype html><style>@font-face{font-family:Te;src:url(data:font/ttf;base64,${te})}body{margin:0;background:#f7f4ec;overflow:hidden}main{margin:90px 85px;font:16px/1.45 "Liberation Serif",serif;color:#222;transform:rotate(.35deg)}h1{font-size:23px;text-align:center}table{border-collapse:collapse;width:520px;margin:22px 0}td{border:1.4px solid #333;padding:3px 8px}td+td{text-align:right}.tight td{line-height:.88;padding:0 8px}.te{font:17px/1.7 Te}</style>
+      <main><h1>DEED OF EXAMPLE</h1><p style="text-align:justify">This deed is only an example and was made at Sample City on the first day of May. The party named below lives at Plot 12, Example Colony, and signs this page in the presence of two witnesses, who also know that nothing in it is true.</p>
+      <table><tr><td>Survey number</td><td>506222</td></tr><tr><td>Area of the plot</td><td>550</td></tr><tr class=tight><td>Price in rupees</td><td>1,25,000</td></tr></table>
+      <p>Signed by the party on 14 May 2024.</p><p class="te">\u0c36\u0c4d\u0c30\u0c40 \u0c30\u0c3e\u0c2e\u0c2f\u0c4d\u0c2f \u0c17\u0c3e\u0c30\u0c41 \u0c24\u0c46\u0c32\u0c02\u0c17\u0c3e\u0c23 \u0c30\u0c3e\u0c37\u0c4d\u0c1f\u0c4d\u0c30\u0c02\u0c32\u0c4b \u0c28\u0c3f\u0c35\u0c38\u0c3f\u0c38\u0c4d\u0c24\u0c41\u0c28\u0c4d\u0c28\u0c3e\u0c30\u0c41</p></main>`); document.close(); return document.fonts.load('17px Te', '\u0c36').then(() => document.fonts.ready).then(() => 1); }, te);
+    const {data} = await b.send('Page.captureScreenshot', {format: 'png', clip: {x: 0, y: 0, width: 794, height: 1123, scale: 1}});
+    const jpg = await b.run(async data => {
+      const im = new Image(); im.src = 'data:image/png;base64,' + data; await im.decode();
+      const c = document.createElement('canvas'), x = c.getContext('2d'); c.width = im.width; c.height = im.height; x.filter = 'blur(.6px)'; x.drawImage(im, 0, 0);
+      const d = x.getImageData(0, 0, c.width, c.height); let s = 7;
+      for (let i = 0; i < d.data.length; i += 4) { s = (s * 16807) % 2147483647; const v = (s % 23) - 11 - 14 * (i / 4 % c.width) / c.width; for (let j = 0; j < 3; j++) d.data[i + j] += v; }
+      x.putImageData(d, 0, 0); return c.toDataURL('image/jpeg', .82);
+    }, data);
+    const d = await L.PDFDocument.create(), p = d.addPage([595.28, 841.89]);
+    p.drawImage(await d.embedJpg(jpg), {x: 0, y: 0, width: 595.28, height: 841.89});
+    await save('paper', d);
   }
   if (want('read')) {          // a scan with invisible text over it, as scanning programs make them
     const d = await L.PDFDocument.create(), p = d.addPage([595.28, 841.89]), f = await d.embedFont('Helvetica'), k = 595.28 / 1654;

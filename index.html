@@ -107,6 +107,17 @@
   </div>
 </dialog>
 
+<dialog id="readDlg" aria-label="Read the text of scanned pages">
+  <h2>Read the text of scanned pages</h2>
+  <p>The words in the picture become text that you can change, find and copy. This happens on your computer: nothing is uploaded.</p>
+  <fieldset id="readLangs"><legend>Languages on the page</legend>
+    <label><input type="checkbox" value="eng"> English</label><label><input type="checkbox" value="tel"> Telugu</label><label><input type="checkbox" value="hin"> Hindi</label></fieldset>
+  <fieldset id="readPages"><legend>Pages</legend>
+    <label><input type="radio" name="readWhich" id="readThis"> <span id="readThisText"></span></label><label><input type="radio" name="readWhich" id="readAll"> <span id="readAllText"></span></label></fieldset>
+  <div id="readBar" hidden><progress id="readPart" max="1" value="0"></progress> <span id="readInfo" role="status"></span></div>
+  <div class="row end"><span class="grow"></span><button id="readCancel">Cancel</button><button id="readOk" class="main">Read the text</button></div>
+</dialog>
+
 <input type="file" id="filePdf" accept="application/pdf,.pdf" multiple hidden>
 <input type="file" id="fileImg" accept="image/*" hidden>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -118,5 +129,6 @@
 <script src="app.js"></script>
 <script src="find.js"></script>
 <script src="forms.js"></script>
+<script src="read.js"></script>
 </body>
 </html>
