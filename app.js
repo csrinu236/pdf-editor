@@ -36,8 +36,26 @@ async function unpack(file, name) {
 }
 const drawing = {              // options for every PDF that pdf.js opens
   isEvalSupported: false,      // a PDF never gets to run code of its own
+  isImageDecoderSupported: true,   // scans open many times faster with the browser's own JPEG decoder; see tools/pdfjs-patch.mjs
   StandardFontDataFactory: class { fetch({filename}) { return unpack('symbols', filename); } },   // Symbol and ZapfDingbats, when a PDF doesn't bring them
   CMapReaderFactory: class { async fetch({name}) { return {cMapData: await unpack('cmaps', name), isCompressed: true}; } }   // Chinese, Japanese and Korean text
+};
+
+let engine = null;
+const openPdf = async more => {  // open a PDF with pdf.js, which works in a background thread, so that big files don't freeze the page
+  await (engine ||= (async () => {
+    let w = null;
+    try {
+      const src = URL.createObjectURL(new Blob([`(${pdfWorkerCode})()`], {type: 'text/javascript'}));
+      w = new Worker(src);
+      const up = await new Promise(ok => { w.onmessage = () => ok(true); w.onerror = () => ok(false); setTimeout(ok, 8000, false); });
+      URL.revokeObjectURL(src);
+      if (!up) throw Error('it does not start');
+      w.onmessage = w.onerror = null;
+      drawing.worker = new pdfjsLib.PDFWorker({port: w});
+    } catch (e) { w?.terminate(); console.warn('No background thread:', e.message); globalThis.pdfjsWorker = pdfWorkerCode(); }   // slower, but it works
+  })());
+  return pdfjsLib.getDocument({...drawing, ...more}).promise;
 };
 
 /* ---------- state ---------- */
@@ -278,7 +296,7 @@ async function readPdf(file, id = uid()) {
       : `${file.name} can't be read. It may be damaged or not a PDF.`);
   }
   // fontExtraProperties keeps each font's file and character map, so that edits can use the PDF's own fonts
-  const pdf = await pdfjsLib.getDocument({...drawing, data: bytes.slice(), fontExtraProperties: true}).promise;
+  const pdf = await openPdf({data: bytes.slice(), fontExtraProperties: true});
   lib.key = id;
   return {id, name: file.name, bytes, pdf, lib, fields: await pdf.getFieldObjects().catch(() => null)};
 }
@@ -672,7 +690,7 @@ function sample(v, p, b) {     // background and text colour of a box, read from
 
 const markCache = new Map();
 function marksOf(pg) {         // {rules, pics} of a page; see findMarks
-  if (!markCache.has(pg)) markCache.set(pg, findMarks(pg).catch(e => { console.warn(e); return {rules: [], pics: [], art: true}; }));
+  if (!markCache.has(pg)) markCache.set(pg, findMarks(pg).catch(e => { console.warn(e); return {rules: [], pics: [], art: true, shapes: [{box: [-1e5, -1e5, 1e5, 1e5]}]}; }));
   return markCache.get(pg);
 }
 function shapeOf(segs) {       // a path as the browser draws it, and all its points
@@ -699,14 +717,17 @@ const through = (m, [x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y 
 /* Reads a page's drawing steps. rules: ruled lines, borders and underlines as thin boxes [x0,y0,x1,y1];
    pics: photos, with where they are, the matrix that puts them there and what they are clipped to. All in the base frame. */
 async function findMarks(pg) {
-  const O = pdfjsLib.OPS, mul = pdfjsLib.Util.transform, view1 = pg.getViewport({scale: 1}), start = view1.transform, rules = [], pics = [], stack = [];
+  const O = pdfjsLib.OPS, mul = pdfjsLib.Util.transform, view1 = pg.getViewport({scale: 1}), start = view1.transform, rules = [], pics = [], layers = [], shapes = [], stack = [];
   const {fnArray, argsArray} = await pg.getOperatorList();
   let g = {m: start, lw: 1, alpha: 1, mask: false, clips: []}, path = [], segs = [], clip = '', dots = 0;   // dots: how many pixels a big picture has per point
   const push = () => { stack.push(g); g = {...g}; }, pop = () => { if (stack.length) g = stack.pop(); };
   const at = q => through(g.m, q);
-  const fill = () => { for (const l of path) if (!l.curved && l.length > 1) { const b = extent(l.map(at)), w = b[2] - b[0], h = b[3] - b[1]; if (Math.min(w, h) <= 3 && Math.max(w, h) > 3 * Math.min(w, h)) rules.push(b); } };
+  const straight = l => !l.curved && l.every((q, i) => { if (!i) return true; const a = at(l[i - 1]), b = at(q); return Math.min(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) < .3; });
+  const shape = l => { if (l.length > 1) shapes.push({box: extent(l.map(at)), rect: straight(l) && l.length < 7}); };   // drawings; for what is hidden under a white-out, see erase.js
+  const fill = () => { path.forEach(shape); for (const l of path) if (!l.curved && l.length > 1) { const b = extent(l.map(at)), w = b[2] - b[0], h = b[3] - b[1]; if (Math.min(w, h) <= 3 && Math.max(w, h) > 3 * Math.min(w, h)) rules.push(b); } };
   const stroke = () => {
     const half = Math.max(.5, g.lw * Math.sqrt(Math.abs(g.m[0] * g.m[3] - g.m[1] * g.m[2]))) / 2;
+    for (const l of path) if (!straight(l) || half > 3) shape(l);
     if (half > 3) return;
     for (const l of path) if (!l.curved) for (let i = 1; i < l.length; i++) {
       const a = at(l[i - 1]), b = at(l[i]), dx = Math.abs(a[0] - b[0]), dy = Math.abs(a[1] - b[1]);
@@ -718,6 +739,8 @@ async function findMarks(pg) {
     path = []; segs = []; clip = '';
   };
   const photo = (what, W, H) => {
+    if (W && H) layers.push({...what, W, H, m: g.m, box: extent([[0, 0], [1, 0], [0, 1], [1, 1]].map(at))});
+    if (what.mask) return;
     const m = g.m, x = Math.hypot(m[0], m[1]), y = Math.hypot(m[2], m[3]), flipped = m[0] * m[3] - m[1] * m[2] > 0;
     if (g.mask || !W || !H || x < 6 || y < 6 || pics.length > 300) return;
     let r = Math.atan2(m[1], m[0]) * 180 / Math.PI;
@@ -765,17 +788,22 @@ async function findMarks(pg) {
       case O.stroke: case O.closeStroke: stroke(); done(); break;
       case O.fillStroke: case O.eoFillStroke: case O.closeFillStroke: case O.closeEOFillStroke: fill(); stroke(); done(); break;
       case O.endPath: done(); break;
-      case O.paintImageXObject: photo({id: a[0]}, a[1], a[2]); break;
+      case O.paintImageXObject: photo({id: a[0], nth: n}, a[1], a[2]); break;
       case O.paintInlineImageXObject: photo({data: a[0]}, a[0].width, a[0].height); break;
+      case O.paintImageMaskXObject: photo({...(typeof a[0].data === 'string' ? {id: a[0].data, nth: n} : {data: a[0]}), mask: true}, a[0].width, a[0].height); break;
     }
   }
   const art = fnArray.some(f => [O.fill, O.eoFill, O.stroke, O.closeStroke, O.fillStroke, O.eoFillStroke, O.closeFillStroke, O.closeEOFillStroke, O.shadingFill].includes(f) || /^paint.*Image/.test(Object.keys(O).find(k => O[k] === f)));
-  return {rules, pics, art, dots};
+  return {rules, pics, art, dots, layers, shapes};
 }
 
 /* ---------- photos that are already in the PDF ---------- */
 
 async function photoSource(pg, pic) {
+  if (!pic.data && !pic.id.startsWith('g_') && !pg.objs.has(pic.id)) {   // pdf.js drops big pictures some seconds after drawing them; read again, they have other names
+    const a = (await pg.getOperatorList()).argsArray[pic.nth][0];
+    pic.id = typeof a === 'string' ? a : a.data;
+  }
   const d = pic.data || await new Promise((ok, no) => { setTimeout(() => no(Error('The picture did not load')), 8000); (pic.id.startsWith('g_') ? pg.commonObjs : pg.objs).get(pic.id, ok); });
   if (d.bitmap || !d.data) return d.bitmap || d;
   const c = document.createElement('canvas'), n = d.width * d.height;
@@ -1859,33 +1887,36 @@ function eachCommand(b, run) { // reads page code; calls run(command, operands, 
   }
 }
 
-function rewrite(doc, node, start, shows, photos) {   // takes them out of a page of doc; null if its code doesn't match what pdf.js saw
+function rewrite(doc, node, start, shows, photos, swaps = []) {   // takes them out of a page of doc, and puts other pictures in place of swaps; null if its code doesn't match what pdf.js saw
   const ctx = doc.context, mul = pdfjsLib.Util.transform, text = s => Uint8Array.from(s, c => c.charCodeAt(0)), look = v => ctx.lookup(v), found = new Set();
   let nth = 0, made = 0;
   const bytesOf = x => x instanceof PDFLib.PDFRawStream ? PDFLib.decodePDFRawStream(x).decode() : x.getUnencodedContents();
   const join = list => { const out = new Uint8Array(list.reduce((n, q) => n + q.length, 0)); let at = 0; for (const q of list) { out.set(q, at); at += q.length; } return out; };
   const nums = v => look(v)?.asArray?.().map(q => look(q).asNumber());
-  const photoAt = (m, w, h) => photos.find(q => !found.has(q) && (w == null || (q.W === w && q.H === h)) && q.m.every((v, i) => Math.abs(v - m[i]) < .02));
+  const photoAt = (m, w, h, list = photos) => list.find(q => !found.has(q) && (w == null || (q.W === w && q.H === h)) && q.m.every((v, i) => Math.abs(v - m[i]) < .02));
 
-  const go = (b, res, m0, deep) => {   // returns [new code, new resources], or null if nothing changed
+  const go = (b, res, m0, deep, names = {used: new Set(), cut: new Set()}) => {   // returns [new code, new resources], or null if nothing changed; names: pictures that are still drawn, and those that are not
     if (deep > 12) throw Error('too deep');
     const out = [], stack = [], fresh = new Map();
     let m = m0, kept = 0;
     const put = (from, to, s) => { out.push(b.subarray(kept, from), text(` ${s} `)); kept = to; };
+    const swap = (hit, dict, from, to) => { if (!hit) return false; found.add(hit); hit.dict = dict; const name = `Own${++made}P`; fresh.set(name, hit.ref); put(from, to, `/${name} Do`); return true; };
     eachCommand(b, (op, a, from, to) => {
       if (op === 'q') stack.push(m);
       else if (op === 'Q') { if (stack.length) m = stack.pop(); }
       else if (op === 'cm') m = mul(m, a.slice(-6).map(q => q.v));
-      else if (op === 'BI') { const hit = photoAt(m); if (hit) { found.add(hit); put(from, to, ''); } }
+      else if (op === 'BI') { const hit = photoAt(m); if (hit) { found.add(hit); put(from, to, ''); } else swap(photoAt(m, null, null, swaps), null, from, to); }
       else if (op === 'Do') {
-        const x = look(look(res?.get(N('XObject')))?.get(N(a.at(-1)?.v || '')));
+        const called = a.at(-1)?.v || '', x = look(look(res?.get(N('XObject')))?.get(N(called)));
         if (!(x instanceof PDFStream)) return;
         const kindOf = nameOf(look(x.dict.get(N('Subtype'))));
         if (kindOf === 'Image') {
-          const hit = photoAt(m, look(x.dict.get(N('Width')))?.asNumber(), look(x.dict.get(N('Height')))?.asNumber());
+          const size = [look(x.dict.get(N('Width')))?.asNumber(), look(x.dict.get(N('Height')))?.asNumber()], hit = photoAt(m, ...size);
           if (hit) { found.add(hit); put(from, to, ''); }
+          names[hit || swap(photoAt(m, ...size, swaps), x.dict, from, to) ? 'cut' : 'used'].add(called);
         } else if (kindOf === 'Form') {
-          const mx = nums(x.dict.get(N('Matrix'))), own = look(x.dict.get(N('Resources'))), r = go(bytesOf(x), own instanceof PDFDict ? own : res, mx ? mul(m, mx) : m, deep + 1);
+          const mx = nums(x.dict.get(N('Matrix'))), own = look(x.dict.get(N('Resources'))), r = go(bytesOf(x), own instanceof PDFDict ? own : res, mx ? mul(m, mx) : m, deep + 1, own instanceof PDFDict ? undefined : names);
+          names[r ? 'cut' : 'used'].add(called);
           if (!r) return;
           const copy = ctx.flateStream(r[0]), name = `Own${++made}F`;   // a copy: the form may be used elsewhere too
           for (const [k, v] of x.dict.entries()) if (!['Filter', 'DecodeParms', 'Length'].includes(k.decodeText())) copy.dict.set(k, v);
@@ -1917,9 +1948,11 @@ function rewrite(doc, node, start, shows, photos) {   // takes them out of a pag
     if (!out.length) return null;
     out.push(b.subarray(kept));
     let r = null;
-    if (fresh.size) {
+    const drop = [...names.cut].filter(k => !names.used.has(k));   // or the old picture would stay in the file, unseen
+    if (fresh.size || drop.length) {
       r = (res || ctx.obj({})).clone(ctx);
-      const xs = look(r.get(N('XObject'))).clone(ctx);
+      const xs = look(r.get(N('XObject')))?.clone(ctx) || ctx.obj({});
+      for (const k of drop) xs.delete(N(k));
       for (const [k, v] of fresh) xs.set(N(k), v);
       r.set(N('XObject'), xs);
     }
@@ -1935,21 +1968,29 @@ function rewrite(doc, node, start, shows, photos) {   // takes them out of a pag
 }
 
 async function cleanOut(doc, node, p) {   // returns the ids of the objects whose original is really gone, and what saves it
-  const pg = await docs[p.src].pdf.getPage(p.idx + 1), start = pg.getViewport({scale: 1}).transform, lines = await linesFor(p), {pics} = await marksOf(pg);
+  const pg = await docs[p.src].pdf.getPage(p.idx + 1), start = pg.getViewport({scale: 1}).transform, lines = await linesFor(p), marks = await marksOf(pg), {pics} = marks;
   const olds = p.objs.filter(o => o.cover && o.line != null).map(o => lines[o.line]), whites = p.objs.filter(o => o.t === 'white'), photos = p.objs.filter(o => o.cover && o.pic != null);
   const veiled = new Set();    // lines with invisible text: what one sees there is a picture, and that stays
   const shows = lettersOf(await pg.getOperatorList(), start, name => { try { return pg.commonObjs.get(name); } catch { return null; } }, (font, at, mid, unseen) =>
     olds.some(L => { if (L.ocr) return false; const [x, y] = rot(at[0] - L.x, at[1] - L.y, -L.r), hit = font === L.fontName && Math.abs(y) < L.size * .2 && x > -L.size * .1 && x < L.w - L.size * .01; if (hit && unseen) veiled.add(L); return hit; })
     || whites.some(o => { const [x, y] = rot(mid[0] - o.x, mid[1] - o.y, -o.r); return x > 0 && y > 0 && x < o.w && y < o.h; }));
-  const r = rewrite(doc, node, start, shows, photos.map(o => pics[o.pic]));
-  return r && {save: r.save, gone: new Set([...p.objs.filter(o => o.cover && o.line != null && !veiled.has(lines[o.line]) && !lines[o.line]?.ocr), ...photos.filter(o => r.found.has(pics[o.pic])), ...whites].map(o => o.id))};
+  const moved = photos.map(o => pics[o.pic]), spots = spotsOf(p, lines, veiled, marks), swaps = new Map();
+  for (const s of spots) for (const l of s.layers) if (!swaps.has(l) && !moved.some(q => q.m === l.m)) swaps.set(l, {...l, ref: doc.context.nextRef()});
+  const r = rewrite(doc, node, start, shows, moved, [...swaps.values()]), done = l => { const s = swaps.get(l); return s ? r.found.has(s) : moved.some(q => q.m === l.m && r.found.has(q)); };
+  return r && {
+    save: async () => {
+      r.save();
+      for (const k of ['Thumb', 'PieceInfo']) node.delete(N(k));   // small pictures and private copies of the page as it was
+      for (const [l, s] of swaps) if (r.found.has(s)) doc.context.assign(s.ref, await cleanPicture(doc, pg, l, s.dict, spots.filter(q => q.layers.includes(l))));
+    },
+    gone: new Set([...p.objs.filter(o => o.cover && o.line != null && !spots.some(s => s.id === o.id)), ...photos.filter(o => r.found.has(pics[o.pic])), ...spots.filter(s => !s.stuck && s.layers.every(done) && (s.layers.length || whites.some(o => o.id === s.id)))].map(o => o.id))
+  };
 }
 const covering = p => p.src >= 0 && p.objs.some(o => o.cover || o.t === 'white');
 async function leftover(p) {   // is something still in the file under a cover or a white-out, that only a picture of the page would remove?
   if (!covering(p)) return false;
   const r = await cleanOut(docs[p.src].lib, docs[p.src].lib.getPage(p.idx).node, p);
-  if (!r || p.objs.some(o => o.cover && !r.gone.has(o.id))) return true;
-  return p.objs.some(o => o.t === 'white') && (await marksOf(await docs[p.src].pdf.getPage(p.idx + 1))).art;
+  return !r || p.objs.some(o => (o.cover || o.t === 'white') && !r.gone.has(o.id));
 }
 
 /* ---------- writing the PDF ---------- */
@@ -1982,7 +2023,7 @@ async function build(flatten, pages = S.pages) {
     const vp = p.src < 0 ? null : (await docs[p.src].pdf.getPage(p.idx + 1)).getViewport({scale: 1});
     const toPdf = vp ? (x, y) => vp.convertToPdfPoint(x, y) : (x, y) => [x, p.h - y];
     const clean = covering(p) ? await cleanOut(out, pg.node, p) : null;
-    clean?.save();
+    await clean?.save();
     if (vp) dropFields(out, pg.node, p, vp).forEach(q => dropped.add(q));
     if (p.fill && vp) await fillFields(out, pg.node, p, fonts, pics);
     for (const o of covered(p)) if ((!clean?.gone.has(o.id) || o.cover.struck)) for (const c of o.cover.parts) await write(out, pg, toPdf, {...c, r: o.cover.r, color: o.cover.color, t: 'white'}, fonts, pics);
@@ -1993,7 +2034,7 @@ async function build(flatten, pages = S.pages) {
 
   await finishFonts(out, fonts);
   if (flatten) {
-    const drawn = await pdfjsLib.getDocument({...drawing, data: await out.save({updateFieldAppearances: false})}).promise;
+    const drawn = await openPdf({data: await out.save({updateFieldAppearances: false})});
     for (const [n, p] of pages.entries()) {
       if (!asPicture.has(p)) continue;
       const pg = await drawn.getPage(n + 1), s = pg.getViewport({scale: 1});

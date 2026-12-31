@@ -75,7 +75,7 @@ test('typing Telugu into a line of the PDF, a reload, and opening the result aga
 test('a scan with invisible text: the picture of the old text stays covered', async () => {
   await b.open('read');
   await b.line('number of the file'); await b.type('The number of the file is 9999.'); await b.key('Escape'); await b.key('Escape');
-  assert.equal(await b.run(() => leftover(S.pages[0])), true, 'the picture still has the old number: the download window offers to remove it');
+  assert.equal(await b.run(() => leftover(S.pages[0])), false, 'the old number goes out of the picture too');
   const [p] = await b.result();
   assert.ok(p.letters.includes('9999') && !p.letters.includes('4711'));
   const dark = await b.run(async () => {   // ink on the line, right of the new text's end: the old text is a bit longer

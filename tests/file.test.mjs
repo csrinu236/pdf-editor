@@ -37,6 +37,12 @@ test('white-out removes the text under it; a page can be saved as a picture', as
   await b.drag(l.x - 3, l.y - 1, l.x + l.w + 3, l.y + l.h);
   assert.ok(!(await b.result())[0].letters.includes('ThisDeedofExample'));
   await b.click('#save'); await b.until(() => $('saveDlg').open);
+  assert.equal(await b.run(() => $('flatRow').hidden), true, 'nothing is left under it');
+  await b.click('#saveCancel');
+  await b.click('[data-tool=white]');
+  const t = await b.box('#pages .line[data-n="0"]');   // the title, with a line under it that can't be taken out
+  await b.drag(t.x - 3, t.y - 1, t.x + t.w + 3, t.y + t.h + 3);
+  await b.click('#save'); await b.until(() => $('saveDlg').open);
   assert.deepEqual(await b.run(() => [$('flatRow').hidden, $('flatPages').textContent]), [false, 'page 1']);
   await b.click('#saveCancel');
   const flat = await b.result(true);

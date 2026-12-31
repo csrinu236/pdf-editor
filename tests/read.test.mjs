@@ -41,7 +41,7 @@ test('a crooked scan with a table and Telugu: read, change a number, find, undo,
   const o = await b.run(() => { const o = S.pages[0].objs[0]; return {x: o.x, len: textWidth(o, o.text), n: S.pages[0].objs.length}; });
   assert.equal(o.n, 1);
   assert.ok(Math.abs(o.x + o.len - cell.x - cell.w) < 1.5 && o.x < cell.x - 5, 'the number grows to the left');
-  assert.equal(await b.run(() => leftover(S.pages[0])), true, 'the picture still shows the old number');
+  assert.equal(await b.run(() => leftover(S.pages[0])), false, 'the old number goes out of the picture too');
   [p] = await b.result();
   assert.ok(p.letters.includes('50622255') && p.letters.split('506222').length === 2, 'the old number is not in the text: ' + p.text);
 
