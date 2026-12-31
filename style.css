@@ -208,3 +208,4 @@ small{display:block;color:var(--dim);font-size:13.5px;margin-top:3px}
   #tools button span{display:none}#tools button{min-width:42px;justify-content:center}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+#aimRow{margin-top:12px}#aimRow input{width:7em}#aimRow small.bad{color:light-dark(#b00020,#ff8a80)}

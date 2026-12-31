@@ -2207,9 +2207,29 @@ function pagesFrom(text) {     // '1-3, 5' as page indexes; null if it can't be 
   return out.size ? [...out].sort((a, b) => a - b) : text.trim() ? null : S.pages.map((_, n) => n);
 }
 let left = [], autoName = '';  // the pages on which something hidden can't be taken out by itself
+let full = null, nearly = null;   // the PDF at its full size, {key, bytes}; and one that didn't get as small as was asked, {key, file}
+const flatNow = () => !$('flatRow').hidden && $('flat').checked, fullKey = chosen => JSON.stringify([chosen, flatNow()]);
+async function fullPdf(chosen) {
+  const key = fullKey(chosen);
+  if (full?.key !== key) full = {key, bytes: await build(flatNow(), chosen.map(n => S.pages[n]))};
+  return full.bytes;
+}
+function aimBytes(size) { const n = +$('aim').value; return n > 0 ? Math.floor(n * {kb: 1e3, mb: 1e6, pct: size / 100}[$('aimUnit').value]) : 0; }
+let aimTurn = 0, aimTimer = 0;
+async function aimAt(chosen) { // say what the wanted size means for this PDF
+  const turn = ++aimTurn, note = $('aimNote'), on = !$('aimRow').hidden && chosen;
+  if (nearly) { nearly = null; $('saveOk').textContent = 'Download'; }
+  note.className = ''; note.textContent = '';
+  if (!on) return;
+  if (full?.key !== fullKey(chosen)) { note.textContent = 'Looking how big it is…'; await new Promise(r => setTimeout(r, 30)); if (turn !== aimTurn) return; }
+  const now = (await fullPdf(chosen)).length;
+  if (turn !== aimTurn) return;
+  const n = aimBytes(now);
+  note.textContent = `Now it is ${sizeText(now)}.` + (!n ? '' : n >= now ? ' That is small enough already.' : $('aimUnit').value === 'pct' ? ` ${+$('aim').value}% of that is ${sizeText(n)}.` : '');
+}
 function saveOptions() {       // keep the download window in step with the chosen pages
   const chosen = pagesFrom($('savePages').value), hidden = left.filter(n => chosen?.includes(n)), some = chosen && chosen.length < S.pages.length, same = $('saveName').value === autoName, jpg = $('saveKind').value === 'jpg';
-  $('dpiRow').hidden = !jpg; $('sizeRow').hidden = jpg;
+  $('dpiRow').hidden = !jpg; $('sizeRow').hidden = jpg; $('aimRow').hidden = jpg || $('saveSize').value !== 'to';
   $('passRow').hidden = $('passNote').hidden = jpg;
   $('passNote').hidden ||= !(docs.some(d => d.pass || d.held));
   $('saveOk').disabled = !chosen;
@@ -2228,13 +2248,13 @@ async function openSave() {
   for (const [n, p] of S.pages.entries()) if (await leftover(p).catch(() => true)) left.push(n);
   document.body.classList.remove('busy');
   if ($('saveDlg').open) return;
-  $('savePages').value = ''; $('saveKind').value = 'pdf';
+  $('savePages').value = ''; $('saveKind').value = 'pdf'; full = null;
   $('savePass').value = docs[0].lockWith ?? docs.find(d => d.pass)?.pass ?? '';   // a locked PDF doesn't lose its lock unnoticed
   if ($('savePass').type === 'text') $('passShow').click();
   $('passNote').textContent = docs.some(d => d.pass) ? 'This is the password it was opened with. Clear it to save without one.' : 'It could only be changed with a password. Anyone who can open the downloaded copy can change it.';
   $('pagesRow').hidden = S.pages.length < 2;
   $('saveName').value = autoName;
-  saveOptions();
+  aimAt(saveOptions()).catch(e => console.error(e));
   $('saveDlg').showModal();
   $('saveName').select();
 }
@@ -2249,18 +2269,35 @@ async function save() {
   const b = $('saveOk'), chosen = saveOptions();
   if (!chosen || !$('saveDlg').open) return;
   if ($('saveKind').value === 'pdf' && passTooLong($('savePass').value)) { $('passNote').textContent = 'This password is too long for a PDF.'; $('passNote').hidden = false; $('savePass').focus(); return; }
-  b.disabled = true; b.textContent = 'Preparing…';
+  const aimed = !$('aimRow').hidden;
+  if (aimed && !aimBytes(1e9)) { $('aimNote').className = 'bad'; $('aimNote').textContent = 'Type the size that it may have, for example 200 KB.'; $('aim').focus(); return; }
+  const ready = nearly?.file;
+  b.disabled = true; b.textContent = 'Preparing…'; aimTurn++;
   await new Promise(r => setTimeout(r, 30));
   try {
     const jpg = $('saveKind').value === 'jpg', pass = jpg ? '' : $('savePass').value, name = $('saveName').value.trim().replace(/[\\/:*?"<>|]/g, '-') || 'edited', pages = chosen.map(n => S.pages[n]);
-    const size = SIZES[$('saveSize').value], page = (n, all) => { if (all > 1) b.textContent = `Page ${n} of ${all}…`; };
-    let note = '';
+    const size = SIZES[$('saveSize').value], page = (n, all, round) => { b.textContent = round ? `Step ${round}` + (all > 1 ? `, page ${n} of ${all}…` : '…') : all > 1 ? `Page ${n} of ${all}…` : b.textContent; };
+    let note = '', most = 0, miss = false, coarse = false;
     const pdf = async bytes => {
       if (size) { const was = bytes.length; bytes = await shrink(bytes, size, page); note = bytes.length < was * .97 ? `${sizeText(bytes.length)} instead of ${sizeText(was)}` : 'This PDF is already as small as it gets'; }
+      if (aimed) {
+        const was = bytes.length, r = await shrinkTo(bytes, most = aimBytes(was), page, async q => pass ? lockUp(q, pass) : q);
+        miss = r.miss; coarse = r.dpi;
+        note = `${sizeText(r.out.length)} instead of ${sizeText(was)}` + (r.dpi && r.dpi < 90 ? '. The pictures are coarse now: check that you can still read them.' : '');
+        return r.out;
+      }
       return pass ? lockUp(bytes, pass) : bytes;
     };
-    const file = jpg ? await pagesAsJpg(pages, +$('saveDpi').value, name, n => page(n, pages.length))
-      : {name: name + '.pdf', blob: new Blob([await pdf(await build(!$('flatRow').hidden && $('flat').checked, pages))], {type: 'application/pdf'})};
+    const file = ready || (jpg ? await pagesAsJpg(pages, +$('saveDpi').value, name, n => page(n, pages.length))
+      : {name: name + '.pdf', blob: new Blob([await pdf(await fullPdf(chosen))], {type: 'application/pdf'})});
+    if (ready) file.name = name + '.pdf';
+    if (miss) {
+      nearly = {file};
+      $('aimNote').className = 'bad';
+      $('aimNote').textContent = `It can't get smaller than ${sizeText(file.blob.size)}, and you want ${sizeText(most)}. ` + (coarse ? 'Its pictures are already very coarse then.' : 'What is left is text, fonts and drawings, which stay as they are.') + (chosen.length > 1 ? ' With fewer pages it gets smaller.' : '');
+      b.disabled = false; b.textContent = `Download with ${sizeText(file.blob.size)}`;
+      return;
+    }
     if (!jpg) docs[0].lockWith = pass;
     offer(file);
     if (note) toast(note);
@@ -2271,7 +2308,7 @@ async function save() {
     $('saveDlg').close();
     toast(`The file could not be written: ${e.message}`);
   }
-  b.disabled = false; b.textContent = 'Download';
+  b.disabled = false; b.textContent = 'Download'; nearly = null;
 }
 
 /* ---------- buttons, keys, dropping files ---------- */
@@ -2296,8 +2333,8 @@ $('pagesBtn').onclick = () => $('app').classList.toggle('nopages');
 $('save').onclick = openSave;
 $('saveCancel').onclick = () => $('saveDlg').close();
 $('saveOk').onclick = save;
-$('saveName').onkeydown = $('savePages').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); save(); } };
-$('savePages').oninput = $('saveKind').onchange = saveOptions;
+$('saveName').onkeydown = $('savePages').onkeydown = $('aim').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); save(); } };
+for (const id of ['savePages', 'saveKind', 'saveSize', 'aim', 'aimUnit', 'savePass', 'flat']) $(id).oninput = $(id).onchange = () => { const chosen = saveOptions(); clearTimeout(aimTimer); aimTimer = setTimeout(() => aimAt(chosen).catch(e => console.error(e)), id === 'saveSize' ? 0 : 250); if (nearly) { nearly = null; $('saveOk').textContent = 'Download'; } };
 if (innerWidth < 760) $('app').classList.add('nopages');
 
 addEventListener('keydown', e => {

@@ -102,7 +102,9 @@
   <small id="pagesBad" class="bad" role="alert" hidden></small>
   <div class="row" id="saveAs"><label class="col">Save as <select id="saveKind"><option value="pdf">PDF</option><option value="jpg">JPG pictures</option></select></label>
     <label class="col" id="dpiRow">Quality <select id="saveDpi"><option value="150">For the screen (150 dpi)</option><option value="300">For printing (300 dpi)</option></select></label>
-    <label class="col" id="sizeRow">File size <select id="saveSize"><option value="">Full quality</option><option value="mail">Smaller, for e-mail</option><option value="tiny">Smallest, coarse pictures</option></select></label></div>
+    <label class="col" id="sizeRow">File size <select id="saveSize"><option value="">Full quality</option><option value="mail">Smaller, for e-mail</option><option value="tiny">Smallest, coarse pictures</option><option value="to">A size I choose</option></select></label></div>
+  <div id="aimRow" hidden><div class="row"><label for="aim">Not more than</label> <input id="aim" type="number" min="1" step="any" inputmode="decimal"> <select id="aimUnit" aria-label="Unit"><option value="kb">KB</option><option value="mb">MB</option><option value="pct">% of its size now</option></select></div>
+    <small id="aimNote" role="status"></small></div>
   <div id="passRow"><label class="col">Password to open it <input id="savePass" type="password" autocomplete="new-password" placeholder="None"></label><button id="passShow" type="button">Show</button></div>
   <small id="passNote" hidden></small>
   <label id="flatRow"><input type="checkbox" id="flat">
