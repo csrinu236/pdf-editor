@@ -16,6 +16,31 @@ const rot = (x, y, deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s =
 const rgb = hex => PDFLib.rgb(...[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255));
 const hex = (r, g, b) => '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
 
+/* ---------- files the editor needs now and then ----------
+   They are in lib/data as scripts (see tools/pack.mjs), because a page opened from a folder can't read other files. */
+
+const packed = {}, packs = {};
+function pack(files) { Object.assign(packed, files); }   // what those scripts call
+function load(src) {           // load a script once
+  return packs[src] ||= new Promise((ok, no) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = ok;
+    s.onerror = () => { delete packs[src]; s.remove(); no(Error(`${src} is missing from the editor's folder`)); };
+    document.head.append(s);
+  });
+}
+async function unpack(file, name) {
+  await load(`lib/data/${file}.js`);
+  if (!packed[name]) throw Error(`${name} is not in ${file}`);
+  return Uint8Array.from(atob(packed[name]), c => c.charCodeAt(0));
+}
+const drawing = {              // options for every PDF that pdf.js opens
+  isEvalSupported: false,      // closes a known hole in this pdf.js version (CVE-2024-4367)
+  StandardFontDataFactory: class { fetch({filename}) { return unpack('symbols', filename); } },   // Symbol and ZapfDingbats, when a PDF doesn't bring them
+  CMapReaderFactory: class { async fetch({name}) { return {cMapData: await unpack('cmaps', name), compressionType: 1}; } }   // Chinese, Japanese and Korean text
+};
+
 /* ---------- state ---------- */
 
 let docs = [];                 // source files: {name, bytes, pdf}
@@ -51,7 +76,7 @@ const ICON = {
   pen: 'M4 20l1-5L16 4l4 4L9 19z', tick: 'M4 13l5 5L20 6', cross: 'M6 6l12 12M18 6L6 18',
   undo: 'M9 6L4 11l5 5M4 11h10a6 6 0 010 12', redo: 'M15 6l5 5-5 5M20 11H10a6 6 0 000 12', minus: 'M5 12h14', plus: 'M5 12h14M12 5v14',
   pages: 'M4 4h6v16H4zM14 4h6M14 9h6M14 14h6M14 19h6', turn: 'M19 5v5h-5M19 10a8 8 0 10 1 5', copy: 'M8 8h12v12H8zM4 16V4h12',
-  up: 'M6 14l6-6 6 6', down: 'M6 10l6 6 6-6', bin: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13'
+  crop: 'M7 2v15h15M2 7h15v15', up: 'M6 14l6-6 6 6', down: 'M6 10l6 6 6-6', bin: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13'
 };
 const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 
@@ -76,7 +101,7 @@ function selected() {
 /* ---------- history ---------- */
 
 function commit() {
-  const s = JSON.stringify(S.pages);
+  const s = stateNow();        // without objects that changed nothing, so that every undo shows a difference
   if (s === hist[hi]) return;
   hist = hist.slice(0, hi + 1);
   hist.push(s);
@@ -145,7 +170,7 @@ async function writeBackup() {
   if (!S.pages.length || !work.id) return;
   const {id, has} = work, now = stateNow(), done = now === savedState;
   if (done ? !work.kept || work.done : now === work.kept && !work.done) return;   // nothing new
-  const pics = [...new Set(S.pages.flatMap(p => p.objs.map(o => o.key).filter(Boolean)))], files = [...docs];
+  const pics = [...new Set(S.pages.flatMap(p => p.objs.flatMap(o => [o.key, o.whole?.key]).filter(Boolean)))], files = [...docs];
   const changes = S.pages.reduce((n, p) => n + tidy(p.objs).filter(o => !o.by && !o.on).length, 0);
   if (!work.free) await claim(id);
   await stored('readwrite', s => {
@@ -250,9 +275,8 @@ async function readPdf(file, id = uid()) {
       ? `${file.name} is locked with a password or permissions. Remove the lock first, then open it here.`
       : `${file.name} can't be read. It may be damaged or not a PDF.`);
   }
-  // isEvalSupported:false closes a known hole in this pdf.js version (CVE-2024-4367)
   // fontExtraProperties keeps each font's file and character map, so that edits can use the PDF's own fonts
-  const pdf = await pdfjsLib.getDocument({data: bytes.slice(), isEvalSupported: false, fontExtraProperties: true}).promise;
+  const pdf = await pdfjsLib.getDocument({...drawing, data: bytes.slice(), fontExtraProperties: true}).promise;
   lib.key = id;
   return {id, name: file.name, bytes, pdf, lib};
 }
@@ -802,7 +826,13 @@ async function editPic(p, n, dx = 0, dy = 0) {   // turn a photo of the PDF into
     p.objs.push(o);
     for (const l of pic.over) if (!p.objs.some(q => q.line === l)) p.objs.push({...textFor(p, l), on: o.id});   // keep captions on top
     sel = o.id;
-    if (dx || dy) { o.x += dx; o.y += dy; commit(); }
+    if (dx || dy) {
+      takeCaption(p, o);
+      const list = captions(p, o), a = {...o};
+      o.x += dx; o.y += dy;
+      carry(list, a, o);
+      commit();
+    }
     drawObjs(p);
     props();
   } catch (e) { console.error(e); toast("That picture can't be edited"); } finally { document.body.classList.remove('busy'); }
@@ -813,13 +843,94 @@ async function swapPic(file) { // put another picture in the place of the select
   try {
     const key = await addAsset(file), a = assets[key], k = Math.min(o.w / a.w, o.h / a.h), w = a.w * k, h = a.h * k, [dx, dy] = rot((o.w - w) / 2, (o.h - h) / 2, o.r);
     Object.assign(o, {key, w, h, x: o.x + dx, y: o.y + dy});
+    delete o.whole;
     drawObjs(p); commit(); props();
   } catch (e) { console.error(e); toast(`${file.name || 'That picture'} can't be opened as a picture`); }
 }
 function turnPic() {
   const [p, o] = selected(), a = rot(o.w / 2, o.h / 2, o.r), b = rot(o.w / 2, o.h / 2, o.r + 90);
+  takeCaption(p, o);
+  const list = captions(p, o), old = {...o};
   Object.assign(o, {x: o.x + a[0] - b[0], y: o.y + a[1] - b[1], r: (o.r + 90) % 360});
+  carry(list, old, o);
   drawObjs(p); commit();
+}
+
+/* Cropping. While it goes on, crop holds the uncropped picture (its size on the page is W x H) and the part to keep (x, y, w, h in it).
+   The object keeps o.whole = {key and the part shown, as fractions}, so that a crop can be widened again; the PDF gets only the part shown. */
+let crop = null;
+async function startCrop() {
+  const [, o] = selected();
+  if (o?.t !== 'img') return;
+  const f = o.whole || {key: o.key, x: 0, y: 0, w: 1, h: 1}, im = new Image();
+  im.src = assets[f.key].url;
+  await im.decode();
+  const [p, now] = selected(), W = o.w / f.w, H = o.h / f.h;
+  if (now !== o) return;
+  crop = {id: o.id, key: f.key, im, W, H, x: f.x * W, y: f.y * H, w: o.w, h: o.h};
+  crop.x0 = crop.x; crop.y0 = crop.y;
+  drawObjs(p); props();
+}
+function endCrop(keep) {
+  if (!crop) return;
+  const c = crop, p = S.pages.find(p => p.objs.some(o => o.id === c.id)), o = p?.objs.find(o => o.id === c.id);
+  crop = null;
+  if (!o) return;
+  if (keep && (Math.abs(c.x - c.x0) + Math.abs(c.y - c.y0) + Math.abs(c.w - o.w) + Math.abs(c.h - o.h) > .1)) {
+    const {im} = c, kx = im.naturalWidth / c.W, ky = im.naturalHeight / c.H, all = c.w > c.W - .1 && c.h > c.H - .1, [dx, dy] = rot(c.x - c.x0, c.y - c.y0, o.r);
+    if (all) { o.key = c.key; delete o.whole; }
+    else {
+      const k = document.createElement('canvas'), jpg = assets[c.key].jpg;
+      k.width = Math.max(1, Math.round(c.w * kx)); k.height = Math.max(1, Math.round(c.h * ky));
+      k.getContext('2d').drawImage(im, -c.x * kx, -c.y * ky);
+      const url = k.toDataURL(jpg ? 'image/jpeg' : 'image/png', .92), bytes = Uint8Array.from(atob(url.split(',')[1]), q => q.charCodeAt(0));
+      o.key = uid();
+      assets[o.key] = {url: URL.createObjectURL(new Blob([bytes])), bytes, jpg, w: k.width, h: k.height};
+      o.whole = {key: c.key, x: c.x / c.W, y: c.y / c.H, w: c.w / c.W, h: c.h / c.H};
+    }
+    Object.assign(o, {x: o.x + dx, y: o.y + dy, w: c.w, h: c.h});
+    drawObjs(p); commit();
+  } else drawObjs(p);
+  props();
+}
+function moveCrop(h, c0, dx, dy) {   // h: which edges are dragged, such as 'tl', 'r' or 'm' for the whole frame
+  let {x, y, w, h: t} = c0, r = x + w, b = y + t;
+  if (h === 'm') { x = clamp(x + dx, 0, c0.W - w); y = clamp(y + dy, 0, c0.H - t); r = x + w; b = y + t; }
+  if (h.includes('l')) x = clamp(x + dx, 0, r - 6);
+  if (h.includes('r')) r = clamp(r + dx, x + 6, c0.W);
+  if (h.includes('t')) y = clamp(y + dy, 0, b - 6);
+  if (h.includes('b')) b = clamp(b + dy, y + 6, c0.H);
+  Object.assign(crop, {x, y, w: r - x, h: b - y});
+}
+
+/* Captions go along with their photo: text that lies on it, and a line or two right under it. */
+function takeCaption(p, o) {   // lift the text under a photo of the PDF, the first time that the photo is moved
+  const v = V.get(p.id), pic = v?.pics?.[o.pic];
+  if (!pic || o.cap || !v.canvas || !v.rules) return;
+  o.cap = true;
+  const rows = [];
+  v.lines.forEach((L, n) => {
+    if (Math.abs((L.r - pic.r) % 360) > 1) return;
+    const [x, y] = rot(L.x - pic.x, L.y - pic.y, -pic.r);
+    if (y < pic.h || y > pic.h + L.size * 9) return;
+    const row = rows.find(q => Math.abs(q.y - y) < L.size * .3);
+    if (row) { row.x0 = Math.min(row.x0, x); row.x1 = Math.max(row.x1, x + L.w); row.n.push(n); if (x === row.x0) row.text = L.text; }
+    else rows.push({y, x0: x, x1: x + L.w, n: [n], size: L.size, text: L.text, i: L.i});
+  });
+  rows.sort((a, b) => a.y - b.y);
+  const fits = q => q && q.x0 > -pic.w * .04 && q.x1 < pic.w * 1.04, [a, b, c] = rows, named = /^(fig|photo|image|picture|plate|map|chart|చిత్ర|चित्र)/i.test(a?.text || '');
+  if (!fits(a) || a.y > pic.h + a.size * 2.4 || !(named || a.i || Math.abs((a.x0 + a.x1) / 2 - pic.w / 2) < pic.w * .06)) return;
+  const near = (q, r) => q && q.y - r.y < r.size * 1.6, two = near(b, a) && fits(b);
+  if (near(b, a) && !fits(b) || two && near(c, b)) return;   // the start of a paragraph
+  for (const n of [...a.n, ...(two ? b.n : [])]) if (!p.objs.some(q => q.line === n)) p.objs.push({...textFor(p, n), on: o.id});
+}
+const captions = (p, o) => o.t === 'img' ? p.objs.filter(q => q.on === o.id).map(q => [q, {...q}]) : [];
+function carry(list, a, o) {   // move captions as their photo went from a to o
+  const kx = o.w / a.w, ky = o.h / a.h;
+  for (const [q, q0] of list) {
+    const [x, y] = rot(q0.x - a.x, q0.y - a.y, -a.r), [dx, dy] = rot(x * kx, y * ky, o.r);
+    Object.assign(q, {x: o.x + dx, y: o.y + dy, r: (q0.r + o.r - a.r + 360) % 360, size: Math.round(q0.size * Math.min(kx, ky) * 100) / 100});
+  }
 }
 
 /* The patch that hides a line: as tall as its letters need, ending in the gap to the lines above and below,
@@ -997,8 +1108,9 @@ function strokes(o) {          // open lines that make up an object, in its own 
 }
 const isStroke = o => 'pen tick cross line arrow'.includes(o.t);
 
+const covered = p => p.objs.filter(o => o.cover).sort((a, b) => !!b.on - !!a.on);   // a photo's cover goes over that of the text on it
 function covers(p) {
-  return p.objs.filter(o => o.cover).flatMap(({cover}) => cover.parts.map(c => {
+  return covered(p).flatMap(({cover}) => cover.parts.map(c => {
     const d = document.createElement('div');
     d.className = 'cover';     // a big box made small: a small one is rounded to whole screen pixels, badly at 125% display scaling
     d.style.cssText = `position:absolute;left:0;top:0;width:1000px;height:1000px;transform-origin:0 0;transform:translate(${c.x}px,${c.y}px) rotate(${cover.r}deg) scale(${c.w / 1000},${c.h / 1000});background:${cover.color}`;
@@ -1034,7 +1146,14 @@ function objEl(o, live) {
     e.innerHTML = `<svg>${o.t === 'rect' ? `<rect x="${h}" y="${h}" width="${W}" height="${H}" ${at}/>`
       : `<ellipse cx="${o.w / 2}" cy="${o.h / 2}" rx="${W / 2}" ry="${H / 2}" ${at}/>`}</svg>`;
   }
-  if (on) {
+  if (on && crop?.id === o.id) {
+    const c = crop, box = `width:${c.W}px;height:${c.H}px;left:${-c.x0}px;top:${-c.y0}px`;
+    e.classList.add('cropping');
+    e.innerHTML = `<div class="dim" style="${box}"></div><div class="keep" data-h="cm" style="left:${c.x - c.x0}px;top:${c.y - c.y0}px;width:${c.w}px;height:${c.h}px"></div>`;
+    for (const [q, dx, dy] of [[e.firstChild, 0, 0], [e.lastChild, c.x, c.y]]) { const i = new Image(); i.src = assets[c.key].url; i.alt = ''; i.draggable = false; i.style.cssText = `width:${c.W}px;height:${c.H}px;left:${-dx}px;top:${-dy}px`; q.append(i); }
+    for (const h of ['tl', 't', 'tr', 'r', 'br', 'b', 'bl', 'l'])
+      e.insertAdjacentHTML('beforeend', `<i class="h ${h}" data-h="c${h}" style="left:${c.x - c.x0 + c.w * (h.includes('l') ? 0 : h.includes('r') ? 1 : .5)}px;top:${c.y - c.y0 + c.h * (h.includes('t') ? 0 : h.includes('b') ? 1 : .5)}px"></i>`);
+  } else if (on) {
     e.classList.add('sel');
     if (o.p) for (const n of [0, 1]) e.insertAdjacentHTML('beforeend', `<i class="h" data-h="p${n}" style="left:${o.p[n * 2]}px;top:${o.p[n * 2 + 1]}px"></i>`);
     else for (const c of o.t === 'text' ? ['br'] : ['tl', 'tr', 'bl', 'br'])
@@ -1066,6 +1185,7 @@ function tidy(objs) {          // without empty text, and originals that are as 
 }
 function finish() {            // end text editing, drop objects that came to nothing, deselect
   stopEdit();
+  endCrop(true);
   const [p, o] = selected();
   sel = null;
   if (p) p.objs = tidy(p.objs);
@@ -1140,7 +1260,7 @@ function addObj(p, o) {
 function copyOf(o) {
   const c = JSON.parse(JSON.stringify(o));
   delete c.cover; delete c.was; delete c.line;
-  for (const k of ['pic', 'on', 'by', 'after', 'shift', 'old', 'len']) delete c[k];
+  for (const k of ['pic', 'cap', 'on', 'by', 'after', 'shift', 'old', 'len']) delete c[k];
   c.id = uid(); c.x += 12; c.y += 12;
   return c;
 }
@@ -1164,12 +1284,13 @@ view.addEventListener('pointerdown', e => {
   const p = page(sheet.dataset.id), s0 = spot(e, sheet);
   setCur(p.id);
   if (tool === 'edit') {
-    const hd = e.target.closest('.h'), le = e.target.closest('.line'), pe = e.target.closest('.pic');
+    const hd = e.target.closest('[data-h]'), le = e.target.closest('.line'), pe = e.target.closest('.pic');
     if (hd || oe) {
       const id = oe.dataset.id, again = sel === id;
       select(id);
       const o = p.objs.find(o => o.id === id);
-      drag = {mode: hd ? hd.dataset.h : 'move', p, o, s0, sheet, again, o0: JSON.parse(JSON.stringify(o)), tw: oe.offsetWidth};
+      if (crop && !hd) return;
+      drag = {mode: hd ? hd.dataset.h : 'move', p, o, s0, sheet, again, c0: crop && {...crop}, o0: JSON.parse(JSON.stringify(o)), tw: oe.offsetWidth};
     } else {
       finish();
       if (le) drag = {mode: 'line', p, n: +le.dataset.n, s0, sheet};
@@ -1192,8 +1313,9 @@ view.addEventListener('pointermove', e => {
   if (!drag) return;
   const {p, s0, sheet, mode, o0} = drag, s = spot(e, sheet), dx = s[0] - s0[0], dy = s[1] - s0[1];
   if (!drag.moved && Math.hypot(dx, dy) * z < 3) return;
-  drag.moved = true;
   let o = drag.o;
+  if (!drag.moved && o?.t === 'img' && !crop) { takeCaption(p, o); drag.caps = captions(p, o); }
+  drag.moved = true;
   if (mode === 'line' || mode === 'text') return;
   if (mode === 'pic') {
     const el = V.get(p.id).linesEl.querySelector(`.pic[data-n="${drag.n}"]`);
@@ -1201,7 +1323,8 @@ view.addEventListener('pointermove', e => {
     if (el) { el.classList.add('going'); el.style.translate = drag.by.map(q => q + 'px').join(' '); }
     return;
   }
-  if (mode === 'move') {
+  if (drag.c0) moveCrop(mode.slice(1), drag.c0, ...rot(dx, dy, -(p.rot + o.r)));
+  else if (mode === 'move') {
     const [bx, by] = rot(dx, dy, -p.rot);
     o.x = clamp(o0.x + bx, -50, p.w + 50); o.y = clamp(o0.y + by, -50, p.h + 50);
   } else if (mode === 'draw') {
@@ -1221,13 +1344,15 @@ view.addEventListener('pointermove', e => {
       Object.assign(o, {w, h, x: o0.x + ax, y: o0.y + ay});
     }
   }
+  if (drag.caps?.length) carry(drag.caps, o0, o);
   drawObjs(p);
 });
 
 function endDrag() {
   if (!drag) return;
-  const {mode, p, s0, moved, o, again, n, by} = drag;
+  const {mode, p, s0, moved, o, again, n, by, c0} = drag;
   drag = null;
+  if (c0) return;
   if (mode === 'pic') { editPic(p, n, ...(moved && by || [])).then(() => drawLines(p)); return; }
   if (mode === 'line') { if (!moved) editLine(p, n); return; }
   if (mode === 'text') {
@@ -1305,10 +1430,11 @@ function props() {
   if (s?.color) h += `<label>Colour <input id="pColor" type="color" data-k="color" value="${s.color}"></label>`;
   if (s?.sw) h += `<label>Thickness <input id="pSw" type="number" data-k="sw" min="0.5" max="40" step="0.5" value="${s.sw}"></label>`;
   if (k === 'shape') h += `<label><input id="pFilled" type="checkbox" data-fill ${s.fill ? 'checked' : ''}> Fill</label>${s.fill ? `<input id="pFill" type="color" data-k="fill" value="${s.fill}" aria-label="Fill colour">` : ''}`;
-  if (o?.t === 'img') h += `<button data-do="swap">${icon('image')}Replace</button><button data-do="turn">${icon('turn')}Rotate</button>`;
+  if (o?.t === 'img') h += `<button data-do="swap">${icon('image')}Replace</button><button data-do="crop">${icon('crop')}Crop</button><button data-do="turn">${icon('turn')}Rotate</button>`;
   if (o) h += `<button data-do="copy">${icon('copy')}Duplicate</button><button data-do="bin">${icon('bin')}Delete</button>`;
   else h += `<span>${HINT[t] || 'Drag on the page to draw it. Hold Shift to keep it even.'}</span>`;
   if (o?.t === 'text' && o.old) h += '<span class="was">Before: <s></s></span>';
+  if (crop) h = '<span>Drag the edges of the frame to choose the part to keep.</span><button data-do="cropOk" class="main">Crop</button><button data-do="cropNo">Cancel</button>';
   if (comparing()) h = '<span>This is the original. The places you changed are marked in yellow. Click Compare again to see your version.</span>';
   P.innerHTML = h;
   if (P.querySelector('.was')) P.querySelector('.was s').textContent = o.old;
@@ -1346,6 +1472,9 @@ $('props').addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
   stopEdit();
+  if (b.dataset.do === 'crop') startCrop();
+  if (b.dataset.do === 'cropOk') endCrop(true);
+  if (b.dataset.do === 'cropNo') endCrop(false);
   if (b.dataset.flip) { const [, o] = selected(); setProp(b.dataset.flip, !(o || style.text)[b.dataset.flip], true); props(); }
   if (b.dataset.do === 'swap') { $('fileImg').dataset.for = 'swap'; $('fileImg').click(); }
   if (b.dataset.do === 'turn') turnPic();
@@ -1778,15 +1907,15 @@ async function leftover(p) {   // is something still in the file under a cover o
 
 const INHERIT = ['Resources', 'MediaBox', 'CropBox', 'Rotate'].map(PDFName.of);
 
-async function build(flatten) {
+async function build(flatten, pages = S.pages) {
   const asPicture = new Set();
-  if (flatten) for (const p of S.pages) if (await leftover(p)) asPicture.add(p);
+  if (flatten) for (const p of pages) if (await leftover(p)) asPicture.add(p);
   const out = await PDFDocument.load(docs[0].bytes, {updateMetadata: false}), own = out.getPages(), used = new Set();
   for (const {node} of own) for (const k of INHERIT) { const v = node.getInheritableAttribute(k); if (v) node.set(k, v); }
 
   // fetch every page first: the first file's own, copies of the rest
   const loaded = {}, list = [];
-  for (const p of S.pages) {
+  for (const p of pages) {
     if (p.src < 0) list.push(null);
     else if (p.src === 0 && !used.has(p.idx)) { used.add(p.idx); list.push(own[p.idx]); }
     else {
@@ -1796,20 +1925,20 @@ async function build(flatten) {
   }
   for (let i = own.length - 1; i >= 0; i--) out.removePage(i);
   const fonts = {}, pics = {};
-  for (const [n, p] of S.pages.entries()) {
+  for (const [n, p] of pages.entries()) {
     const pg = list[n] ? out.insertPage(n, list[n]) : out.insertPage(n, [p.w, p.h]);
     const vp = p.src < 0 ? null : (await docs[p.src].pdf.getPage(p.idx + 1)).getViewport({scale: 1});
     const toPdf = vp ? (x, y) => vp.convertToPdfPoint(x, y) : (x, y) => [x, p.h - y];
     const clean = covering(p) ? await cleanOut(out, pg.node, p) : null;
     clean?.save();
-    for (const o of p.objs) if (o.cover && (!clean?.gone.has(o.id) || o.cover.struck)) for (const c of o.cover.parts) await write(out, pg, toPdf, {...c, r: o.cover.r, color: o.cover.color, t: 'white'}, fonts, pics);
+    for (const o of covered(p)) if ((!clean?.gone.has(o.id) || o.cover.struck)) for (const c of o.cover.parts) await write(out, pg, toPdf, {...c, r: o.cover.r, color: o.cover.color, t: 'white'}, fonts, pics);
     for (const o of p.objs) await write(out, pg, toPdf, o, fonts, pics);
     if (p.rot) pg.setRotation(PDFLib.degrees((pg.getRotation().angle + p.rot) % 360));
   }
 
   if (flatten) {
-    const drawn = await pdfjsLib.getDocument({data: await out.save({updateFieldAppearances: false}), isEvalSupported: false}).promise;
-    for (const [n, p] of S.pages.entries()) {
+    const drawn = await pdfjsLib.getDocument({...drawing, data: await out.save({updateFieldAppearances: false})}).promise;
+    for (const [n, p] of pages.entries()) {
       if (!asPicture.has(p)) continue;
       const pg = await drawn.getPage(n + 1), s = pg.getViewport({scale: 1});
       const vp = pg.getViewport({scale: Math.min(200 / 72, Math.sqrt(16e6 / (s.width * s.height)))}), c = document.createElement('canvas');
@@ -1934,31 +2063,53 @@ function writeOwn(doc, pg, [x, y], a, o, F, text, fonts) {   // text in a font t
     L.setTextMatrix(Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), x, y), L.PDFOperator.of('TJ', [`[${parts.join('').replaceAll('><', '')}]`]), L.endText(), L.popGraphicsState());
 }
 
+function pagesFrom(text) {     // '1-3, 5' as page indexes; null if it can't be read
+  const out = new Set(), last = S.pages.length;
+  for (const part of text.split(/[,;]/).map(q => q.trim()).filter(Boolean)) {
+    const m = part.match(/^(\d+)?\s*([-–])?\s*(\d+)?$/), a = +(m?.[1] || 1), b = +(m?.[3] || (m?.[2] ? last : a));
+    if (!m || !(m[1] || m[3]) || a < 1 || b > last || a > b) return null;
+    for (let n = a; n <= b; n++) out.add(n - 1);
+  }
+  return out.size ? [...out].sort((a, b) => a - b) : text.trim() ? null : S.pages.map((_, n) => n);
+}
+let left = [], autoName = '';  // the pages on which something hidden can't be taken out by itself
+function saveOptions() {       // keep the download window in step with the chosen pages
+  const chosen = pagesFrom($('savePages').value), hidden = left.filter(n => chosen?.includes(n)), some = chosen && chosen.length < S.pages.length, same = $('saveName').value === autoName;
+  $('saveOk').disabled = !chosen;
+  $('pagesBad').hidden = !!chosen;
+  $('pagesBad').textContent = `Use page numbers from 1 to ${S.pages.length}, for example 1-3, 5`;
+  $('flatRow').hidden = !hidden.length;
+  $('flatPages').textContent = (hidden.length > 1 ? 'pages ' : 'page ') + hidden.map(n => n + 1).join(', ');
+  autoName = docs[0].name.replace(/\.pdf$/i, '') + (some ? `-page${chosen.length > 1 ? 's' : ''}-${$('savePages').value.trim().replace(/[,;]\s*/g, '_')}` : '-edited');
+  if (same) $('saveName').value = autoName;
+  return chosen;
+}
 async function openSave() {
   finish();
   document.body.classList.add('busy');
-  const left = [];
-  for (const [n, p] of S.pages.entries()) if (await leftover(p).catch(() => true)) left.push(n + 1);
+  left = [];
+  for (const [n, p] of S.pages.entries()) if (await leftover(p).catch(() => true)) left.push(n);
   document.body.classList.remove('busy');
   if ($('saveDlg').open) return;
-  $('saveName').value = docs[0].name.replace(/\.pdf$/i, '') + '-edited';
-  $('flatRow').hidden = !left.length;
-  $('flatPages').textContent = (left.length > 1 ? 'pages ' : 'page ') + left.join(', ');
+  $('savePages').value = '';
+  $('pagesRow').hidden = S.pages.length < 2;
+  $('saveName').value = autoName;
+  saveOptions();
   $('saveDlg').showModal();
   $('saveName').select();
 }
 async function save() {
-  const b = $('saveOk');
+  const b = $('saveOk'), chosen = saveOptions();
+  if (!chosen || !$('saveDlg').open) return;
   b.disabled = true; b.textContent = 'Preparing…';
   await new Promise(r => setTimeout(r, 30));
   try {
-    const bytes = await build(!$('flatRow').hidden && $('flat').checked), a = document.createElement('a');
+    const bytes = await build(!$('flatRow').hidden && $('flat').checked, chosen.map(n => S.pages[n])), a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([bytes], {type: 'application/pdf'}));
     a.download = ($('saveName').value.trim().replace(/[\\/:*?"<>|]/g, '-') || 'edited') + '.pdf';
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-    savedState = hist[hi];
-    backup();
+    if (chosen.length === S.pages.length) { savedState = hist[hi]; backup(); }   // a part of the pages is not the finished work
     $('saveDlg').close();
   } catch (e) {
     console.error(e);
@@ -1987,13 +2138,15 @@ $('pagesBtn').onclick = () => $('app').classList.toggle('nopages');
 $('save').onclick = openSave;
 $('saveCancel').onclick = () => $('saveDlg').close();
 $('saveOk').onclick = save;
-$('saveName').onkeydown = e => { if (e.key === 'Enter') save(); };
+$('saveName').onkeydown = $('savePages').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); save(); } };
+$('savePages').oninput = saveOptions;
 if (innerWidth < 760) $('app').classList.add('nopages');
 
 addEventListener('keydown', e => {
   if ($('app').hidden || document.querySelector('dialog[open]')) return;
   const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey, typing = e.target.isContentEditable || (/INPUT|SELECT/.test(e.target.tagName) && e.target.type !== 'checkbox');
   if (mod && k === 's') { e.preventDefault(); return openSave(); }
+  if (crop && (k === 'escape' || k === 'enter')) { e.preventDefault(); return endCrop(k === 'enter'); }
   if (k === 'escape') { comparing() ? compare(false) : editing ? stopEdit() : (finish(), setTool('edit')); return; }
   if (typing) return;
   const [p, o] = selected();
@@ -2007,13 +2160,17 @@ addEventListener('keydown', e => {
     if (k === '0') { e.preventDefault(); fit(); }
     return;
   }
+  if (crop) return;
   if (o && (k === 'delete' || k === 'backspace')) { e.preventDefault(); return removeSel(); }
   if (o && k === 'enter' && o.t === 'text') { e.preventDefault(); return startEdit(p, o); }
   const step = {arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1]}[k];
   if (o && step) {
     e.preventDefault();
     const [dx, dy] = rot(step[0] * (e.shiftKey ? 10 : 1), step[1] * (e.shiftKey ? 10 : 1), -p.rot);
+    takeCaption(p, o);
+    const list = captions(p, o), a = {...o};
     o.x += dx; o.y += dy;
+    carry(list, a, o);
     drawObjs(p);
     return commit();
   }

@@ -47,6 +47,15 @@ test('move, resize, turn, replace, delete, undo', async () => {
   assert.deepEqual(b.errors.splice(0), []);
 });
 
+test('nothing stays behind where a photo with text on it was', async () => {
+  await b.open('photo');
+  const r = await b.box('#pages .pic[data-n="0"]');
+  await b.run(async () => { await editPic(S.pages[0], 0, 0, 380); finish(); });
+  assert.equal((await b.look({x: r.x + 2, y: r.y + 2, width: r.w - 4, height: r.h - 4})).dark, 0);
+  await b.run(async () => { travel(-1); });
+  assert.ok((await b.look({x: r.x + 2, y: r.y + 2, width: r.w - 4, height: r.h - 4})).dark > 1000);
+});
+
 test('the original of a moved photo is not left in the file', async () => {
   await b.open('photo');
   await b.run(() => editPic(S.pages[0], 2, 20, 200));

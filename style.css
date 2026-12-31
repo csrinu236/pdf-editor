@@ -37,7 +37,7 @@ header,#tools,#props{background:var(--bar);display:flex;align-items:center;gap:2
 header{border-bottom:1px solid var(--line)}
 #fname{padding:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #kept{color:var(--dim);font-size:13px;white-space:nowrap}
-#kept.bad{color:light-dark(#b00020,#ff8a80);font-weight:600}
+#kept.bad,small.bad{color:light-dark(#b00020,#ff8a80);font-weight:600}
 #zfit{width:64px;justify-content:center;font-variant-numeric:tabular-nums}
 #tools{overflow-x:auto}
 #tools button{flex:none}
@@ -97,7 +97,11 @@ aside{width:176px;flex:none;background:var(--bar);border-right:1px solid var(--l
 .o.boxed.sel{box-shadow:0 0 0 calc(1.5px/var(--z)) var(--sel)}
 .o.text.editing{cursor:text!important;box-shadow:0 0 0 calc(1.5px/var(--z)) var(--sel);user-select:text}
 .h{position:absolute;width:calc(12px/var(--z));height:calc(12px/var(--z));margin:calc(-6px/var(--z));background:#fff;border:calc(2px/var(--z)) solid var(--sel);border-radius:50%;pointer-events:auto;touch-action:none}
-.h.tl,.h.br{cursor:nwse-resize}.h.tr,.h.bl{cursor:nesw-resize}
+.h.tl,.h.br{cursor:nwse-resize}.h.tr,.h.bl{cursor:nesw-resize}.h.t,.h.b{cursor:ns-resize}.h.l,.h.r{cursor:ew-resize}
+.cropping .dim,.cropping .keep{position:absolute;overflow:hidden}
+.cropping .dim{opacity:.35;background:#000}
+.cropping .keep{cursor:move;outline:calc(1.5px/var(--z)) solid var(--sel)}
+.cropping img{position:absolute;max-width:none}
 #view:not([data-tool=edit]) .sheet{cursor:crosshair;touch-action:none}
 #view[data-tool=text] .sheet{cursor:text}
 .busy{cursor:progress}
@@ -114,6 +118,7 @@ dialog h2{margin:0 0 14px;font-size:22px;line-height:1.1}
 [data-pane=upload]{display:grid;gap:12px;align-content:center;justify-items:center}
 [data-pane=upload] button{border-color:var(--line)}
 dialog label{display:flex;gap:10px;align-items:center}
+dialog label.col+label.col{margin-top:12px}
 dialog label.col{flex-direction:column;align-items:stretch;gap:4px}
 #sigOld{display:flex;gap:8px;overflow-x:auto;padding:10px 0 0}
 #sigOld button{height:52px;background:#fff;border-color:var(--line);flex:none}

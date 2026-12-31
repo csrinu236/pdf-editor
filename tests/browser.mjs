@@ -92,14 +92,18 @@ export async function launch({scale = 1, size = '1366,900', url = EDITOR, profil
         }, data, scale);
       },
       // the text of the PDF that would be downloaded, per page, with the number of pictures and whether the text can be selected
-      result: (flat = false) => t.run(async flat => {
-        const bytes = await build(flat), d = await pdfjsLib.getDocument({data: bytes, isEvalSupported: false}).promise, out = [];
+      result: (flat = false, pages) => t.run(async (flat, pages) => {
+        const bytes = await build(flat, pages?.map(n => S.pages[n])), d = await pdfjsLib.getDocument({...drawing, data: bytes}).promise, out = [];
         for (let n = 1; n <= d.numPages; n++) {
           const pg = await d.getPage(n), t = await pg.getTextContent(), ol = await pg.getOperatorList(), O = pdfjsLib.OPS;
           out.push({text: t.items.map(i => i.str).join(' ').replace(/\s+/g, ' ').trim(), letters: t.items.map(i => i.str).join('').replace(/\s/g, ''), pictures: ol.fnArray.filter(f => f === O.paintImageXObject || f === O.paintInlineImageXObject).length, size: pg.getViewport({scale: 1}).viewBox, rotate: pg.rotate});
         }
         return out;
-      }, flat),
+      }, flat, pages),
+      raw: pages => t.run(async pages => {   // everything in the downloaded file as one string, with its streams unpacked
+        const d = await PDFDocument.load(await build(false, pages?.map(n => S.pages[n])), {updateMetadata: false}), text = b => { let s = ''; for (let i = 0; i < b.length; i += 9999) s += String.fromCharCode(...b.subarray(i, i + 9999)); return s; };
+        return d.context.enumerateIndirectObjects().map(([, o]) => { try { return o instanceof PDFLib.PDFRawStream ? o.dict + text(PDFLib.decodePDFRawStream(o).decode()) : String(o); } catch { return String(o.dict || o); } }).join('\n');
+      }, pages),
       objs: (page = 0) => t.run(i => S.pages[i].objs.map(o => ({t: o.t, text: o.text, x: o.x, y: o.y, w: o.w, h: o.h, r: o.r, font: FONTS[o.font]?.label || o.font, size: o.size, b: o.b, by: !!o.by, on: !!o.on, shift: o.shift || 0})), page),
       shot: async file => fs.writeFileSync(file, Buffer.from((await t.send('Page.captureScreenshot', {format: 'png'})).data, 'base64')),
       shut: () => { sock.close(); return fetch(`http://127.0.0.1:${port}/json/close/${target.id}`); }

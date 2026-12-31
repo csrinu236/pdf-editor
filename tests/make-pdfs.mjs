@@ -39,6 +39,16 @@ if (want('form')) {            // fields to fill in
   label('Country', 544); const s = form.createDropdown('country'); s.addOptions(['India', 'Nepal', 'Bhutan']); s.addToPage(p, {x: 160, y: 538, width: 140, height: 22, font: f});
   await save('form', d);
 }
+if (want('symbols')) {         // fonts that the PDF names but doesn't bring along
+  const d = await L.PDFDocument.create(), s = await d.embedFont('Symbol'), z = await d.embedFont('ZapfDingbats'), p = d.addPage([400, 300]), N = L.PDFName.of;
+  p.drawText('\u03b1\u03b2\u03b3 \u2211', {x: 40, y: 220, size: 30, font: s});
+  p.drawText('\u2714 \u2706', {x: 40, y: 160, size: 30, font: z});
+  const kid = d.context.register(d.context.obj({Type: 'Font', Subtype: 'CIDFontType0', BaseFont: 'STSong-Light', CIDSystemInfo: {Registry: L.PDFString.of('Adobe'), Ordering: L.PDFString.of('GB1'), Supplement: 2}, DW: 1000,
+    FontDescriptor: d.context.register(d.context.obj({Type: 'FontDescriptor', FontName: 'STSong-Light', Flags: 6, FontBBox: [-25, -254, 1000, 880], ItalicAngle: 0, Ascent: 880, Descent: -120, CapHeight: 880, StemV: 93}))}));
+  const font = p.node.newFontDictionary('Song', d.context.register(d.context.obj({Type: 'Font', Subtype: 'Type0', BaseFont: 'STSong-Light', Encoding: 'UniGB-UCS2-H', DescendantFonts: [kid]})));
+  p.pushOperators(L.beginText(), L.setFontAndSize(font, 30), L.setTextMatrix(1, 0, 0, 1, 40, 90), L.showText(L.PDFHexString.of('4F60597D')), L.endText());
+  await save('symbols', d);
+}
 
 const web = {
   deed: `<style>@page{size:A4;margin:25mm}body{font:12pt/1.15 "DejaVu Serif",serif;text-align:justify;margin:0}p{margin:0 0 8pt}td{border:1px solid #000;padding:0 3pt}table{border-collapse:collapse;width:100%}</style>
@@ -53,6 +63,8 @@ const web = {
     <img src="PHOTO" style="left:0;top:20mm"><b style="position:absolute;left:6mm;top:58mm;color:#fff;font-size:15pt">Caption here</b>
     <img src="PHOTO" style="left:95mm;top:32mm;transform:rotate(90deg)"><img src="PHOTO" style="left:0;top:90mm;width:50mm;border-radius:50%;object-fit:cover">
     <p style="position:absolute;top:150mm">Text under the photos.</p>`,
+  caption: `<style>@page{size:A4;margin:20mm}body{font:12pt/1.3 "DejaVu Serif",serif;margin:0}figure{margin:0 0 14mm;width:75mm;text-align:center}img{width:75mm;height:50mm;display:block;margin-bottom:2mm}p{margin:0;width:75mm}</style>
+    <figure><img src="PHOTO">Figure 1: the hill<br>behind the house</figure><img src="PHOTO"><p>This is not a caption but the start of a paragraph that goes on for some lines under the photo, so it has to stay where it is when the photo is moved.</p>`,
   scan: `<style>@page{size:A4;margin:0}body{margin:0}img{width:210mm;height:297mm;display:block}</style><img src="SCAN">`
 };
 if (Object.keys(web).some(want)) {
