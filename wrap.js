@@ -71,15 +71,26 @@ function findParas(lines, rules, p) {
       let para = null;
       const starts = (q, prev) => {
         const L = lines[q.n[0]], P = lines[prev.n.at(-1)];
-        if (/^(\(?([a-z]|\d{1,3}|[ivx]{1,5})[.)]|[•●▪‣◦–—-])(\s|$)/i.test(L.text) && q.s0 <= left + a.size * .2) return true;
+        if (/^(\(?([a-z]|\d{1,3}|[ivx]{1,5})[.)]|[•●▪■□○‣◦·*✓✔➢➤❖\uf0a7\uf0b7\uf0d8–—-])(\s|$)/i.test(L.text) && q.s0 <= left + a.size * .2) return true;
         if (q.s0 > left + a.size * .8) return true;
-        if (L.fontName !== P.fontName) return true;   // text rarely changes its font right at the end of a line
+        if (L.fontName !== P.fontName || !L.fat !== !P.fat) return true;   // text rarely changes its font right at the end of a line
         return prev.s1 + textWidth(ownStyle(P), ' ') + textWidth(ownStyle(L), firstWord(L)) < right - a.size * .4;
       };
       b.rows.forEach((q, i) => {
         if (!para || starts(q, b.rows[i - 1])) out.push(para = {id: q.n[0], r, rows: [], right, lead: b.lead || a.size * 1.2, fixed, wall: Number.isFinite(wall)});
         para.rows.push(q);
       });
+      // How far a line may go. The PDF doesn't say, but a paragraph's lines do: the next word did not fit any more. Where nothing speaks against it, up to the page's margin
+      if (!justified(b.rows)) {
+        const paras = [...new Set(b.rows.map(q => out.find(w => w.rows.includes(q))))], nextWord = w => w.rows.slice(1).map((q, i) => { const L = lines[q.n[0]], P = lines[w.rows[i].n.at(-1)]; return w.rows[i].s1 + textWidth(ownStyle(P), ' ') + textWidth(ownStyle(L), firstWord(L)) - .5; });
+        const ends = Math.min(...paras.flatMap(nextWord));
+        for (const w of paras) {
+          const size = w.rows[0].size, most = Math.max(...w.rows.map(q => q.s1)), t0 = w.rows[0].t - size, t1 = w.rows.at(-1).t + size * .3;
+          const cap = Math.min(edge[1] - 14, wall, ...rows.filter(q => !w.rows.includes(q) && q.t > t0 && q.t < t1 + q.size * .7 && q.s0 > most).map(q => q.s0 - size));
+          const wide = b.rows.length < 3 ? right : Math.min(ends, cap, Math.max(right, edge[1] - margin)), tight = w.rows.length === 1 && b.rows.length > 1 && w !== paras.at(-1);
+          w.limit = Math.max(right, wide, Math.min(most + size * 1.2, ends, cap), tight && ends === Infinity ? cap : 0);   // a line of its own with others right below it had better go on than cover them
+        }
+      }
     }
     function justified(list) { return list.length > 1 && list.slice(0, -1).some(q => q.n.some(n => { const L = lines[n], c = L.text.trim().split(/\s+/).length - 1; return c && Math.abs(L.w - textWidth(ownStyle(L), L.text)) / c > L.size * .012; })); }
     const in0 = Math.min(...rows.map(q => q.s0)) - edge[0], mids = [...wide.map(b => [Math.min(...b.rows.map(q => q.s0)), b.right]), [edge[0] + in0, edge[1] - in0]];   // the text's own edges, and the page's margins
@@ -120,7 +131,7 @@ function overCell(p, o) {      // is the text now wider than its table cell?
   return Math.abs(t - row.t) < row.size * .5 && (s < row.walls[0] - .5 || s + textWidth(o, o.text) > row.walls[1] + .5);
 }
 
-const styleKey = o => JSON.stringify([o.font, o.size, o.b, o.i, o.color, o.cs || 0]);
+const styleKey = o => JSON.stringify([o.font, o.size, o.b, o.i, o.fat || 0, o.color, o.cs || 0]);
 function rowOf(paras, o) {     // the paragraph and row that a text object is in, or null
   for (const q of paras) {
     if (o.at) { if (o.at[0] === q.id) return [q, o.at[1]]; continue; }
@@ -187,7 +198,7 @@ function rewrap(p, o, edited = [o]) {        // after an edit of o: divide the w
 
   const partsWide = w => w.reduce((n, a) => n + textWidth({...a.q, ws: 0}, a.text), 0), gapWide = w => spaceWide(w.at(-1).q), spaceWide = q => (FONTS[q.font] ? spaceWidth(q, FONTS[q.font]) : drawnWidth(q, ' ')) * q.size;
   const natural = list => list.reduce((n, w, i) => n + partsWide(w) + (i ? gapWide(list[i - 1]) : 0), 0);
-  const size = para.rows[0].size, room = k => para.right - row(k).s0;
+  const size = para.rows[0].size, room = k => (para.just ? para.right : para.limit ?? para.right) - row(k).s0;
   const tight = Math.min(0, ...was.slice(0, para.just ? -1 : undefined).map((l, k) => l.length > 1 ? Math.max(-.12 * size, (para.rows[k].s1 - para.rows[k].s0 - natural(l)) / (l.length - 1)) : 0));   // how far this text squeezes its spaces
   const fits = (list, k) => natural(list) + tight * (list.length - 1) <= room(k) + .5;
 

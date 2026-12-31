@@ -585,6 +585,17 @@ async function loadOwn(pg, lib, name, fam, b, i) {
 const linesFor = async p => p.src < 0 ? [] : withRead(p, await findLines(await docs[p.src].pdf.getPage(p.idx + 1), docs[p.src].lib));   // with what was read from a scan
 const marksFor = async p => { const m = await marksOf(await docs[p.src].pdf.getPage(p.idx + 1)); return p.ocr ? {...m, rules: [...m.rules, ...p.ocr.rules]} : m; };
 const lineCache = new Map();
+function thickParts(L, list) {  // letters whose outline is drawn too look bold. A line in which only some are is divided there
+  const runs = [];
+  for (const q of list.sort((a, b) => a.x - b.x)) { const r = runs.at(-1); if (r && !r.fat === !q.fat) { r.n += q.n; r.end = q.end; } else runs.push({...q}); }
+  const spots = [...L.text.matchAll(/\S/gu)].map(m => m.index);
+  if (runs.length === 1 || spots.length !== runs.reduce((n, r) => n + r.n, 0)) { const thick = list.filter(q => q.fat); return [{...L, fat: thick.length * 2 > list.length ? thick[0].fat : 0}]; }
+  let n = 0;
+  return runs.map((r, i) => {
+    const from = spots[n], [dx, dy] = rot(r.x, 0, L.r); n += r.n;
+    return {...L, text: L.text.slice(i ? from : 0, spots[n] ?? L.text.length).trimEnd(), x: i ? L.x + dx : L.x, y: i ? L.y + dy : L.y, w: i < runs.length - 1 ? r.end - (i ? r.x : 0) : L.w - r.x, fat: r.fat};
+  });
+}
 async function findLines(pg, lib) {
   if (lineCache.has(pg)) return lineCache.get(pg);
   const vp = pg.getViewport({scale: 1}), tc = await pg.getTextContent(), out = [];
@@ -621,12 +632,20 @@ async function findLines(pg, lib) {
     L = {x: m[4], y: m[5], r, size, w: it.width, text: it.str, fontName: it.fontName, ...fontOf(it.fontName)};
     out.push(L);
   }
+  for (let n = out.length - 1; n > 0; n--) {   // the same line twice, a hair apart: that is how some programs make bold letters
+    const M = out[n], K = out.slice(0, n).find(q => q.text === M.text && q.fontName === M.fontName && Math.abs(q.size - M.size) < .1 && Math.abs(q.r - M.r) < .5 && Math.hypot(q.x - M.x, q.y - M.y) < q.size * .08);
+    if (K) { K.fat = Math.max(K.fat || 0, M.fat || 0, Math.hypot(K.x - M.x, K.y - M.y) / K.size); out.splice(n, 1); }
+  }
   await loadScripts(out.map(L => L.text).join(''));
-  const ol = await pg.getOperatorList(), hidden = [];
-  if (ol.fnArray.some((f, i) => f === pdfjsLib.OPS.setTextRenderingMode && ol.argsArray[i][0] === 3)) lettersOf(ol, vp.transform, name => { try { return pg.commonObjs.get(name); } catch { return null; } }, (font, at, mid, unseen) => {
-    if (unseen) { const L = out.find(L => { const [x, y] = rot(at[0] - L.x, at[1] - L.y, -L.r); return font === L.fontName && Math.abs(y) < L.size * .2 && x > -L.size * .1 && x < L.w; }); if (L && !hidden.includes(L)) hidden.push(L); }
+  const ol = await pg.getOperatorList(), hidden = [], letters = new Map();
+  if (ol.fnArray.some((f, i) => f === pdfjsLib.OPS.setTextRenderingMode && [2, 3, 6].includes(ol.argsArray[i][0]))) lettersOf(ol, vp.transform, name => { try { return pg.commonObjs.get(name); } catch { return null; } }, (font, at, mid, unseen, text, fat) => {
+    const place = (L, q) => rot(q[0] - L.x, q[1] - L.y, -L.r), L = out.find(L => { const [x, y] = place(L, at); return font === L.fontName && Math.abs(y) < L.size * .2 && x > -L.size * .1 && x < L.w; });
+    if (!L) return false;
+    if (unseen) { if (!hidden.includes(L)) hidden.push(L); }
+    else if (text.trim()) { const x = place(L, at)[0]; (letters.get(L) || letters.set(L, []).get(L)).push({x, end: 2 * place(L, mid)[0] - x, n: [...text.normalize('NFKC').replace(/\s/g, '')].length, fat: fat / L.size}); }
     return false;
   });
+  for (const [L, list] of letters) if (list.some(q => q.fat)) out.splice(out.indexOf(L), 1, ...thickParts(L, list));
   if (hidden.length) { const {font, k} = fitFont(hidden); for (const L of hidden) { L.font = font; L.size *= clamp(k, .7, 1.4); } }   // invisible text over a scan: its font says nothing, and often has no visible letters
   for (const L of out) L.own = hidden.includes(L) ? '' : await ownFont(pg, lib, L.fontName, L.font, L.b, L.i);
   lineCache.set(pg, out);
@@ -1099,7 +1118,7 @@ const lacking = o => FONTS[o.font] ? [...new Set(o.text)].filter(c => /\S/.test(
 
 function textFor(p, n) {       // the text object that stands in for line n of a page
   const v = V.get(p.id), L = v.lines[n], [bg, ink] = sample(v, p, lineBox(L));
-  const o = {id: uid(), t: 'text', line: n, r: L.r, text: L.text, size: L.size, font: L.own || L.font, b: L.b, i: L.i, color: ink, cover: patch(v, p, L, v.rules, bg)};
+  const o = {id: uid(), t: 'text', line: n, r: L.r, text: L.text, size: L.size, font: L.own || L.font, b: L.b, i: L.i, ...(L.fat > .005 && {fat: Math.round(Math.min(L.fat, .08) * 1e4) / 1e4}), color: ink, cover: patch(v, p, L, v.rules, bg)};
   if (L.own) {                 // same font, same size; spread the words as they were (justified text)
     o.own = L.own;
     o.size = Math.round(L.size * 100) / 100;
@@ -1158,7 +1177,7 @@ async function editLine(p, n) {
   p.objs.push(o);
   startEdit(p, o);
 }
-const look = o => JSON.stringify([o.text, o.size, o.font, o.b, o.i, o.color, o.x.toFixed(1), o.y.toFixed(1), o.key, o.t === 'img' ? [o.w.toFixed(1), o.h.toFixed(1), o.r] : 0]);
+const look = o => JSON.stringify([o.text, o.size, o.font, o.b, o.i, o.fat || 0, o.color, o.x.toFixed(1), o.y.toFixed(1), o.key, o.t === 'img' ? [o.w.toFixed(1), o.h.toFixed(1), o.r] : 0]);
 
 /* ---------- objects on screen ---------- */
 
@@ -1198,6 +1217,7 @@ function objEl(o, live) {
     s.font = cssFont(o, o.size).replace('px ', 'px/1.2 ');
     s.fontKerning = s.fontVariantLigatures = 'none';   // setting the font turns them on again; PDF text has neither
     s.color = o.color;
+    if (o.fat) s.webkitTextStroke = `${o.fat * o.size}px ${o.color}`;
     e.textContent = o.text;
     space(e, o);
     if (!o.text) e.hidden = true;
@@ -1223,8 +1243,11 @@ function objEl(o, live) {
   } else if (on) {
     e.classList.add('sel');
     if (o.p) for (const n of [0, 1]) e.insertAdjacentHTML('beforeend', `<i class="h" data-h="p${n}" style="left:${o.p[n * 2]}px;top:${o.p[n * 2 + 1]}px"></i>`);
-    else for (const c of o.t === 'text' ? ['br'] : ['tl', 'tr', 'bl', 'br'])
-      e.insertAdjacentHTML('beforeend', `<i class="h ${c}" data-h="${c}" contenteditable="false" style="left:${c[1] === 'l' ? 0 : '100%'};top:${c[0] === 't' ? 0 : '100%'}"></i>`);
+    else {
+      const list = o.t === 'text' ? ['br'] : ['tl', 'tr', 'bl', 'br'], room = finger.matches ? 64 : 30;
+      if (['white', 'hl', 'rect', 'ellipse'].includes(o.t)) list.push(...o.w * z > room ? ['t', 'b'] : [], ...o.h * z > room ? ['l', 'r'] : []);   // only the height, or only the width
+      for (const c of list) e.insertAdjacentHTML('beforeend', `<i class="h ${c}" data-h="${c}" contenteditable="false" style="left:${c.includes('l') ? 0 : c.includes('r') ? '100%' : '50%'};top:${c.includes('t') ? 0 : c.includes('b') ? '100%' : '50%'}"></i>`);
+    }
   }
   return e;
 }
@@ -1361,8 +1384,10 @@ view.addEventListener('pointerdown', e => {
   if (!sheet) { finish(); return; }
   const p = page(sheet.dataset.id), s0 = spot(e, sheet);
   setCur(p.id);
-  if (tool === 'edit') {
-    const hd = e.target.closest('[data-h]'), pe = e.target.closest('.pic'), le = e.target.closest('.line') || (e.pointerType === 'touch' && !oe && !hd && !pe ? nearLine(sheet, e.clientX, e.clientY) : null);
+  if (tool === 'edit' || oe?.classList.contains('sel')) {   // what was just drawn can be adjusted without leaving the tool
+    let hd = e.target.closest('[data-h]');
+    if (hd && !crop) { const far = h => { const q = h.getBoundingClientRect(); return Math.hypot(q.left + q.width / 2 - e.clientX, q.top + q.height / 2 - e.clientY); }; hd = [...oe.querySelectorAll('.h')].reduce((a, b) => far(b) < far(a) ? b : a); }   // for a finger their targets are bigger than they look, and overlap on a small box
+    const pe = e.target.closest('.pic'), le = e.target.closest('.line') || (e.pointerType === 'touch' && !oe && !hd && !pe ? nearLine(sheet, e.clientX, e.clientY) : null);
     if (hd || oe) {
       const id = oe.dataset.id, again = sel === id;
       select(id);
@@ -1412,9 +1437,9 @@ view.addEventListener('pointermove', e => {
     if (o.p) { const i = mode === 'p0' ? 0 : 2; o.p[i] = o0.p[i] + lx; o.p[i + 1] = o0.p[i + 1] + ly; }
     else if (o.t === 'text') o.size = clamp(Math.round(o0.size * (drag.tw + lx) / drag.tw * 2) / 2, 4, 300);
     else {
-      const sx = mode[1] === 'l' ? -1 : 1, sy = mode[0] === 't' ? -1 : 1;
+      const side = (a, b) => mode.includes(a) ? -1 : mode.includes(b) ? 1 : 0, sx = side('l', 'r'), sy = side('t', 'b');
       let w = Math.max(4, o0.w + sx * lx), h = Math.max(4, o0.h + sy * ly);
-      if (o.t === 'img' !== e.shiftKey) { const k = Math.max(w / o0.w, h / o0.h); w = o0.w * k; h = o0.h * k; }
+      if (sx && sy && (o.t === 'img') !== e.shiftKey) { const k = Math.max(w / o0.w, h / o0.h); w = o0.w * k; h = o0.h * k; }
       const [ax, ay] = rot(sx < 0 ? o0.w - w : 0, sy < 0 ? o0.h - h : 0, o.r);
       Object.assign(o, {w, h, x: o0.x + ax, y: o0.y + ay});
     }
@@ -1443,6 +1468,7 @@ function endDrag() {
     if (!made && (tool === 'tick' || tool === 'cross')) p.objs.push(made = shapeFrom(p, tool, [s0[0] - 7, s0[1] - 7], [s0[0] + 7, s0[1] + 7]));
     if (!made) return;
     if ('rect ellipse line arrow'.includes(tool)) { setTool('edit'); sel = made.id; }
+    if (tool === 'white' || tool === 'hl') sel = made.id;   // to adjust it. The tool stays, for the next one
     drawObjs(p);
     commit();
     props();
@@ -1503,7 +1529,7 @@ $('tools').onclick = e => { const b = e.target.closest('button'); if (b) setTool
 
 const HINT = {
   edit: 'Click any text or photo on the page to change it. Drag photos, and things you have added, to move them.', text: 'Click where the text should go.',
-  hl: 'Drag over what you want to highlight.', white: 'Drag over what you want to hide.', pen: 'Draw on the page.',
+  hl: 'Drag over what you want to highlight.', white: 'Drag over what you want to hide. You can adjust it by its points.', pen: 'Draw on the page.',
   tick: 'Click to place a tick.', cross: 'Click to place a cross.'
 };
 function props() {
@@ -1511,7 +1537,7 @@ function props() {
   let h = '';
   if (k === 'text') h += `<select id="pFont" data-k="font" aria-label="Font">${own ? `<option value="${own}" ${s.font === own ? 'selected' : ''}></option>` : ''}${['Helvetica', 'Times', 'Courier'].map(f => `<option ${s.font === f ? 'selected' : ''}>${f}</option>`).join('')}</select>
     <label>Size <input id="pSize" type="number" data-k="size" min="4" max="300" step="0.5" value="${s.size}"></label>
-    <button data-flip="b" aria-pressed="${!!s.b}" title="Bold"><b>B</b></button><button data-flip="i" aria-pressed="${!!s.i}" title="Italic"><i>I</i></button>`;
+    <button data-flip="b" aria-pressed="${!!(s.b || s.fat)}" title="Bold"><b>B</b></button><button data-flip="i" aria-pressed="${!!s.i}" title="Italic"><i>I</i></button>`;
   if (s?.color) h += `<label>Colour <input id="pColor" type="color" data-k="color" value="${s.color}"></label>`;
   if (s?.sw) h += `<label>Thickness <input id="pSw" type="number" data-k="sw" min="0.5" max="40" step="0.5" value="${s.sw}"></label>`;
   if (k === 'shape') h += `<label><input id="pFilled" type="checkbox" data-fill ${s.fill ? 'checked' : ''}> Fill</label>${s.fill ? `<input id="pFill" type="color" data-k="fill" value="${s.fill}" aria-label="Fill colour">` : ''}`;
@@ -1530,12 +1556,14 @@ function setProp(k, v, done) {
   if (o) {
     const before = o.t === 'text' && o.cover ? baseline(o) * o.size : 0;
     const F = FONTS[o.font];
+    const bold = !!(o.b || o.fat);
     if (F && (k === 'b' || k === 'i')) {   // bold and italic are separate fonts in a PDF: use its own if it has all the letters
-      const want = {b: o.b, i: o.i, [k]: v}, G = Object.keys(FONTS).find(g => FONTS[g]?.lib === F.lib && FONTS[g].base === F.base && FONTS[g].b === want.b && FONTS[g].i === want.i && (FONTS[g].full || !lacking({...o, font: g}).length));
-      o.font = G || F.fam;
-    }
-    o[k] = v;
-    if (k === 'font' && FONTS[v]) { o.b = FONTS[v].b; o.i = FONTS[v].i; }
+      const want = {b: bold, i: o.i, [k]: v}, G = Object.keys(FONTS).find(g => FONTS[g]?.lib === F.lib && FONTS[g].base === F.base && FONTS[g].b === want.b && FONTS[g].i === want.i && (FONTS[g].full || !lacking({...o, font: g}).length));
+      const same = !G && (k === 'b' ? !F.b && F.i === !!o.i : false);   // it has no bold: the same letters, drawn thicker
+      o.font = G || (same ? o.font : F.fam);
+      o.b = want.b && !same; o.i = want.i; o.fat = want.b && same ? o.fat || .033 : 0;
+    } else { o[k] = v; if (k === 'b') o.fat = 0; }
+    if (k === 'font' && o.t === 'text') { o.b = FONTS[v] ? FONTS[v].b : bold; if (FONTS[v]) o.i = FONTS[v].i; o.fat = bold && !o.b ? o.fat || .033 : 0; }
     if (before) {              // keep edited text on its original baseline
       const [dx, dy] = rot(0, before - baseline(o) * o.size, o.r);
       o.x += dx; o.y += dy;
@@ -1545,7 +1573,7 @@ function setProp(k, v, done) {
     if (done) commit();
   }
   const def = style[kind(o ? o.t : tool)];
-  if (def && !(o && o.cover)) { def[k] = v; if (k === 'font' && FONTS[v]) { def.b = FONTS[v].b; def.i = FONTS[v].i; } }
+  if (def && !(o && o.cover)) { def[k] = v; if (k === 'font' && FONTS[v]) { def.b = FONTS[v].b; def.i = FONTS[v].i; } if (o?.t === 'text') Object.assign(def, {font: o.font, b: o.b, i: o.i, fat: o.fat || 0}); else if (k === 'b' || k === 'font') def.fat = 0; }
 }
 const readProp = e => e.target.type === 'number' ? clamp(+e.target.value || +e.target.min, +e.target.min, +e.target.max) : e.target.value;
 $('props').addEventListener('input', e => { if (e.target.dataset.k && e.target.type === 'color') setProp(e.target.dataset.k, readProp(e), false); });
@@ -1560,7 +1588,7 @@ $('props').addEventListener('click', e => {
   if (b.dataset.do === 'crop') startCrop();
   if (b.dataset.do === 'cropOk') endCrop(true);
   if (b.dataset.do === 'cropNo') endCrop(false);
-  if (b.dataset.flip) { const [, o] = selected(); setProp(b.dataset.flip, !(o || style.text)[b.dataset.flip], true); props(); }
+  if (b.dataset.flip) { const [, o] = selected(); const s = o || style.text; setProp(b.dataset.flip, b.dataset.flip === 'b' ? !(s.b || s.fat) : !s.i, true); props(); }
   if (b.dataset.do === 'swap') { $('fileImg').dataset.for = 'swap'; $('fileImg').click(); }
   if (b.dataset.do === 'turn') turnPic();
   if (b.dataset.do === 'bin') removeSel();
@@ -1793,7 +1821,7 @@ $('fileImg').onchange = e => { const f = e.target.files[0]; e.target.value = '';
 
 function lettersOf({fnArray, argsArray}, start, fontOf, unwanted) {   // per text command: [{code, gap, out}]
   const O = pdfjsLib.OPS, mul = pdfjsLib.Util.transform, shows = [], stack = [], id = [1, 0, 0, 1, 0, 0];
-  let g = {m: start, tm: id, x: 0, y: 0, lx: 0, ly: 0, font: '', size: 0, tc: 0, tw: 0, th: 1, tl: 0, rise: 0, mode: 0}, note = 0;
+  let g = {m: start, tm: id, x: 0, y: 0, lx: 0, ly: 0, font: '', size: 0, tc: 0, tw: 0, th: 1, tl: 0, rise: 0, mode: 0, lw: 1, ink: '0,0,0', line: '0,0,0'}, note = 0;
   const push = () => { stack.push(g); g = {...g}; }, pop = () => { if (stack.length) g = stack.pop(); }, move = (x, y) => { g.x = g.lx += x; g.y = g.ly += y; };
   for (let n = 0; n < fnArray.length; n++) {
     const a = argsArray[n];
@@ -1804,7 +1832,11 @@ function lettersOf({fnArray, argsArray}, start, fontOf, unwanted) {   // per tex
       case O.endAnnotation: pop(); note--; break;
       case O.transform: g.m = mul(g.m, a); break;
       case O.paintFormXObjectBegin: push(); if (a[0]) g.m = mul(g.m, a[0]); break;
-      case O.setGState: for (const [k, v] of a[0]) if (k === 'Font') [g.font, g.size] = v; break;
+      case O.setGState: for (const [k, v] of a[0]) if (k === 'Font') [g.font, g.size] = v; else if (k === 'LW') g.lw = v; break;
+      case O.setLineWidth: g.lw = a[0]; break;
+      case O.setFillRGBColor: g.ink = String(a.length === 1 ? a[0] : [...a]); break;
+      case O.setStrokeRGBColor: g.line = String(a.length === 1 ? a[0] : [...a]); break;
+      case O.setFillColorN: g.ink = 'pattern'; break;
       case O.beginText: g.tm = id; g.x = g.y = g.lx = g.ly = 0; break;
       case O.setFont: [g.font, g.size] = a; break;
       case O.setCharSpacing: g.tc = a[0]; break;
@@ -1819,12 +1851,12 @@ function lettersOf({fnArray, argsArray}, start, fontOf, unwanted) {   // per tex
       case O.nextLine: move(0, -g.tl); break;
       case O.showText: {
         if (note) break;
-        const m = mul(g.m, g.tm), unit = (fontOf(g.font)?.fontMatrix?.[0] || .001) * 1000, show = [];
+        const m = mul(g.m, g.tm), fat = g.mode % 4 === 2 && g.ink === g.line ? Math.max(g.lw * Math.sqrt(Math.abs(g.m[0] * g.m[3] - g.m[1] * g.m[2])), .1) : 0, unit = (fontOf(g.font)?.fontMatrix?.[0] || .001) * 1000, show = [];
         for (const q of a[0]) {
           if (typeof q === 'number') { g.x -= q / 1000 * g.size * g.th; continue; }
           const gap = (q?.width || 0) * unit + (g.tc + (q?.isSpace ? g.tw : 0)) * 1000 / (g.size || 1), wide = gap / 1000 * g.size * g.th;
           const y = g.y + g.rise;
-          show.push({code: q?.originalCharCode, gap, out: unwanted(g.font, through(m, [g.x, y]), through(m, [g.x + wide / 2, y + g.size * .3]), g.mode === 3)});
+          show.push({code: q?.originalCharCode, gap, out: unwanted(g.font, through(m, [g.x, y]), through(m, [g.x + wide / 2, y + g.size * .3]), g.mode === 3, q?.unicode || '', fat)});
           g.x += wide;
         }
         shows.push(show);
@@ -2123,7 +2155,8 @@ async function write(doc, pg, toPdf, o, fonts, pics) {
       L.setLineCap(L.LineCapStyle.Round), L.setLineJoin(L.LineJoinStyle.Round),
       ...strokes(o).flatMap(l => l.map((q, i) => (i ? L.lineTo : L.moveTo)(...at(...q)))), L.stroke(), L.popGraphicsState());
   } else if (o.t === 'text' && o.text) {
-    const F = FONTS[o.font], name = PDFFONT[F ? F.fam : o.font][(o.b ? 1 : 0) + (o.i ? 2 : 0)], bl = baseline(o), slope = Math.atan2(y1 - y0, x1 - x0);
+    const F = FONTS[o.font], name = PDFFONT[F ? F.fam : o.font][(o.b ? 1 : 0) + (o.i ? 2 : 0)], bl = baseline(o), slope = Math.atan2(y1 - y0, x1 - x0), ink = rgb(o.color);
+    if (o.fat) pg.pushOperators(PDFLib.pushGraphicsState(), PDFLib.setStrokingRgbColor(ink.red, ink.green, ink.blue), PDFLib.setLineWidth(o.fat * o.size), PDFLib.setTextRenderingMode(2));   // letters drawn thicker
     for (const [n, raw] of o.text.split('\n').entries()) {
       const s = raw.replace(/\t/g, '    ');
       if (!s.trim()) continue;
@@ -2144,6 +2177,7 @@ async function write(doc, pg, toPdf, o, fonts, pics) {
         }
       }
     }
+    if (o.fat) pg.pushOperators(PDFLib.popGraphicsState());
   }
 }
 

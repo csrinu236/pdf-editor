@@ -106,6 +106,8 @@ textarea.field{white-space:pre-wrap;padding:2px;overflow:auto}
 .o.text{white-space:pre;text-rendering:geometricPrecision;line-height:1.2;min-width:2px;min-height:1.2em;font-kerning:none;font-variant-ligatures:none;outline:none}
 .o.hl{mix-blend-mode:multiply}
 .o.sel{box-shadow:0 0 0 calc(1.5px/var(--z)) var(--sel)}
+.o.white.sel,.o.hl.sel{pointer-events:auto;cursor:move;touch-action:none}
+[data-tool=white] #pages .o.white:not(.sel),[data-tool=edit] #pages .o.white:hover:not(.sel){outline:calc(1px/var(--z)) dashed var(--sel)}   /* a white-out can't be seen on white paper */
 .o.path.sel{box-shadow:none}
 .o.boxed.sel{box-shadow:0 0 0 calc(1.5px/var(--z)) var(--sel)}
 .o.text.editing{cursor:text!important;box-shadow:0 0 0 calc(1.5px/var(--z)) var(--sel);user-select:text}
@@ -190,6 +192,7 @@ small{display:block;color:var(--dim);font-size:13.5px;margin-top:3px}
 @media(pointer:coarse){        /* fingers need bigger targets than a mouse, and iPhones zoom into fields with small letters */
   button{min-height:44px}
   #props,#props select,#props input,dialog input,dialog select,#find input{font-size:16px}
+  [data-tool=edit] #pages .o.white:not(.sel){outline:calc(1px/var(--z)) dashed #1668e388}
   .h::after{content:"";position:absolute;inset:calc(-14px/var(--z))}
   #view{scrollbar-width:thin}#tools,#props{scrollbar-width:none}
   .thumb .acts button{min-width:0}
