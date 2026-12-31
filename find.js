@@ -141,6 +141,7 @@ async function replace(list) { // put the new text in the place of these matches
   const text = $('findNew').value, pages = new Map(), missing = new Set();
   let longer = 0, wide = 0, done = 0;
   for (const m of list) { if (!pages.has(m.p)) pages.set(m.p, []); pages.get(m.p).push(m); }
+  await loadScripts(text)?.catch(e => toast(e.message));
   document.body.classList.add('busy');
   $('findGo').disabled = $('findOne').disabled = true;
   try {

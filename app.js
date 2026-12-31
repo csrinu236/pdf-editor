@@ -58,10 +58,10 @@ const style = {                // options used for the next new object
 };
 const kind = t => ({rect: 'shape', ellipse: 'shape', line: 'stroke', arrow: 'stroke', tick: 'mark', cross: 'mark'})[t] || t;
 
-const CSSFONT = {
-  Helvetica: 'Arial,"Liberation Sans",Helvetica,sans-serif',
-  Times: '"Times New Roman","Liberation Serif",Times,serif',
-  Courier: '"Courier New","Liberation Mono",Courier,monospace'
+const CSSFONT = {              // the first ones have only Telugu and Hindi letters
+  Helvetica: SCRIPTCSS + ',Arial,"Liberation Sans",Helvetica,sans-serif',
+  Times: SCRIPTCSS + ',"Times New Roman","Liberation Serif",Times,serif',
+  Courier: SCRIPTCSS + ',"Courier New","Liberation Mono",Courier,monospace'
 };
 const PDFFONT = {
   Helvetica: ['Helvetica', 'HelveticaBold', 'HelveticaOblique', 'HelveticaBoldOblique'],
@@ -260,6 +260,7 @@ async function reattach() {    // load the fonts that restored text uses, and ch
       o.after = [];
     }
   }
+  await loadScripts(S.pages.flatMap(p => p.objs.map(o => o.text || '')).join(''));
   const missing = () => S.pages.flatMap(p => p.objs).filter(o => o.t === 'text' && o.font.startsWith('pdf-') && !FONTS[o.font]);
   for (const d of docs) for (let n = 1; n <= d.pdf.numPages && missing().length; n++) await findLines(await d.pdf.getPage(n), d.lib);   // text pasted from another page
   for (const o of missing()) o.font = 'Times';
@@ -528,7 +529,7 @@ async function loadOwn(pg, lib, name, fam, b, i) {
       if (typeof u === 'number') u = String.fromCodePoint(u);
       if (typeof u !== 'string' || [...u].length !== 1 || (!f.composite && code > 255)) return;
       if (u === ' ') { spCode ??= code; return; }
-      if (/[\s\p{Co}\p{Cc}]/u.test(u) || enc.has(u) || (glyphs && !glyphs.get(f.toFontChar[code]))) return;
+      if (/[\s\p{Co}\p{Cc}]/u.test(u) || scriptOf(u) || enc.has(u) || (glyphs && !glyphs.get(f.toFontChar[code]))) return;
       enc.set(u, code);
     };
     if (tu) for (const code of Object.keys(tu)) add(+code, tu[code]);
@@ -537,7 +538,7 @@ async function loadOwn(pg, lib, name, fam, b, i) {
     let css = f.systemFontInfo?.css || `"${f.loadedName}",${f.fallbackName}`, full = false;
     if (f.data) {
       const as = {weight: b ? 'bold' : 'normal', style: i ? 'italic' : 'normal'}, ps = f.name.replace(/^[A-Z]{6}\+/, '');
-      const face = new FontFace(key, f.data, {...as, ascentOverride: '93%', descentOverride: '27%', lineGapOverride: '0%'});
+      const face = new FontFace(key, f.data, {...as, ascentOverride: '93%', descentOverride: '27%', lineGapOverride: '0%', unicodeRange: 'U+0-8FF,U+E00-20B8,U+20BA-10FFFF'});   // without the letters of script.js: they need shaping
       await face.load();
       document.fonts.add(face);
       css = `"${key}",${CSSFONT[fam]}`;
@@ -546,7 +547,7 @@ async function loadOwn(pg, lib, name, fam, b, i) {
       else try {
         document.fonts.add(await new FontFace(key + '-full', `local("${ps}")`, as).load());
         full = true;
-        css = `"${key}","${key}-full",${CSSFONT[fam]}`;
+        css = `"${key}",${SCRIPTCSS},"${key}-full",${CSSFONT[fam]}`;
       } catch { /* not installed */ }
     }
     const plain = f.name.replace(/^[A-Z]{6}\+/, ''), base = plain.replace(/[-,_ ]?(bold|italic|oblique|regular|roman|medi(um)?|regu|ital|mt|ps)+/gi, '').toLowerCase();
@@ -597,6 +598,7 @@ async function findLines(pg, lib) {
     L = {x: m[4], y: m[5], r, size, w: it.width, text: it.str, fontName: it.fontName, ...fontOf(it.fontName)};
     out.push(L);
   }
+  await loadScripts(out.map(L => L.text).join(''));
   for (const L of out) L.own = await ownFont(pg, lib, L.fontName, L.font, L.b, L.i);
   lineCache.set(pg, out);
   return out;
@@ -1036,9 +1038,12 @@ const spaceWidth = (o, F) => F.sp ?? drawnWidth(o, ' ');
 function textWidth(o, s) {     // in the PDF's own font, by the widths that the PDF gives; ws and cs are its word and letter spacing
   const F = FONTS[o.font];
   if (!F) return drawnWidth(o, s) * o.size;
-  let w = 0, other = '';
-  for (const c of s) { w += o.cs || 0; if (c === ' ') w += spaceWidth(o, F) + (o.ws || 0); else if (F.enc.has(c)) w += glyphWidth(F, c); else other += c; }
-  return (w + (other && drawnWidth(o, other))) * o.size;
+  let w = 0;
+  for (const [k, t] of split(o, s)) {
+    if (k !== 'own') w += drawnWidth(o, t) + (o.cs || 0) * [...t].length;
+    else for (const c of t) w += (o.cs || 0) + (c === ' ' ? spaceWidth(o, F) + (o.ws || 0) : glyphWidth(F, c));
+  }
+  return w * o.size;
 }
 function space(e, o) {         // make the text on screen as wide as it will be in the PDF
   const F = FONTS[o.font];
@@ -1049,7 +1054,7 @@ function space(e, o) {         // make the text on screen as wide as it will be 
   e.style.letterSpacing = (fix + (o.cs || 0)) * o.size + 'px';
   e.style.wordSpacing = (spaceWidth(o, F) - drawnWidth(o, ' ') + (o.ws || 0) - fix) * o.size + 'px';
 }
-const lacking = o => FONTS[o.font] ? [...new Set(o.text)].filter(c => /\S/.test(c) && !FONTS[o.font].enc.has(c)) : [];
+const lacking = o => FONTS[o.font] ? [...new Set(o.text)].filter(c => /\S/.test(c) && !FONTS[o.font].enc.has(c) && !scriptOf(c)) : [];
 
 function textFor(p, n) {       // the text object that stands in for line n of a page
   const v = V.get(p.id), L = v.lines[n], [bg, ink] = sample(v, p, lineBox(L));
@@ -1225,7 +1230,7 @@ function startEdit(p, o) {
   if (e.contentEditable !== 'plaintext-only') e.contentEditable = 'true';
   e.spellcheck = false;
   editing = {e, o, p, before: o.text};
-  e.oninput = () => { o.text = e.innerText.replace(/\n$/, '').replace(/\u00a0/g, ' '); space(e, o); if (flow(p, o)) { e.style.transform = seat(o); redrawAround(p, o, e); } backup(); ready(); };
+  e.oninput = () => { o.text = e.innerText.replace(/\n$/, '').replace(/\u00a0/g, ' '); space(e, o); if (flow(p, o)) { e.style.transform = seat(o); redrawAround(p, o, e); } backup(); ready(); loadScripts(o.text)?.then(() => editing?.e === e && e.oninput(), e => toast(e.message)); };
   e.onblur = () => stopEdit();
   e.focus();
   const r = document.createRange();
@@ -1251,6 +1256,8 @@ function stopEdit() {
     told.add(o.font + miss.join(''));
     if (!FONTS[o.font].full) toast(`The font inside this PDF has no ${miss.join(' ')} so a similar font is used for ${miss.length > 1 ? 'those' : 'that'}.`);
   }
+  const kinds = Object.values(SCRIPTS).filter(s => FONTS[o.font] && s.test.test(o.old || '') && o.text !== o.old).map(s => s.name).join(' and ');
+  if (kinds && !told.has(kinds)) { told.add(kinds); toast(`The ${kinds} text in the lines you change is now in the font Noto Sans ${kinds}. Check that it still reads right.`); }
   e.onblur = null;
   e.blur();
   if (o.text !== before) wrap(p, o);
@@ -1735,7 +1742,7 @@ $('fileImg').onchange = e => { const f = e.target.files[0]; e.target.value = '';
 
 function lettersOf({fnArray, argsArray}, start, fontOf, unwanted) {   // per text command: [{code, gap, out}]
   const O = pdfjsLib.OPS, mul = pdfjsLib.Util.transform, shows = [], stack = [], id = [1, 0, 0, 1, 0, 0];
-  let g = {m: start, tm: id, x: 0, y: 0, lx: 0, ly: 0, font: '', size: 0, tc: 0, tw: 0, th: 1, tl: 0, rise: 0}, note = 0;
+  let g = {m: start, tm: id, x: 0, y: 0, lx: 0, ly: 0, font: '', size: 0, tc: 0, tw: 0, th: 1, tl: 0, rise: 0, mode: 0}, note = 0;
   const push = () => { stack.push(g); g = {...g}; }, pop = () => { if (stack.length) g = stack.pop(); }, move = (x, y) => { g.x = g.lx += x; g.y = g.ly += y; };
   for (let n = 0; n < fnArray.length; n++) {
     const a = argsArray[n];
@@ -1753,6 +1760,7 @@ function lettersOf({fnArray, argsArray}, start, fontOf, unwanted) {   // per tex
       case O.setWordSpacing: g.tw = a[0]; break;
       case O.setHScale: g.th = a[0] / 100; break;
       case O.setTextRise: g.rise = a[0]; break;
+      case O.setTextRenderingMode: g.mode = a[0]; break;
       case O.setLeading: g.tl = a[0]; break;
       case O.setTextMatrix: g.tm = [...a]; g.x = g.y = g.lx = g.ly = 0; break;
       case O.moveText: move(a[0], a[1]); break;
@@ -1765,7 +1773,7 @@ function lettersOf({fnArray, argsArray}, start, fontOf, unwanted) {   // per tex
           if (typeof q === 'number') { g.x -= q / 1000 * g.size * g.th; continue; }
           const gap = (q?.width || 0) * unit + (g.tc + (q?.isSpace ? g.tw : 0)) * 1000 / (g.size || 1), wide = gap / 1000 * g.size * g.th;
           const y = g.y + g.rise;
-          show.push({code: q?.originalCharCode, gap, out: unwanted(g.font, through(m, [g.x, y]), through(m, [g.x + wide / 2, y + g.size * .3]))});
+          show.push({code: q?.originalCharCode, gap, out: unwanted(g.font, through(m, [g.x, y]), through(m, [g.x + wide / 2, y + g.size * .3]), g.mode === 3)});
           g.x += wide;
         }
         shows.push(show);
@@ -1918,11 +1926,12 @@ function rewrite(doc, node, start, shows, photos) {   // takes them out of a pag
 async function cleanOut(doc, node, p) {   // returns the ids of the objects whose original is really gone, and what saves it
   const pg = await docs[p.src].pdf.getPage(p.idx + 1), start = pg.getViewport({scale: 1}).transform, lines = await linesFor(p), {pics} = await marksOf(pg);
   const olds = p.objs.filter(o => o.cover && o.line != null).map(o => lines[o.line]), whites = p.objs.filter(o => o.t === 'white'), photos = p.objs.filter(o => o.cover && o.pic != null);
-  const shows = lettersOf(await pg.getOperatorList(), start, name => { try { return pg.commonObjs.get(name); } catch { return null; } }, (font, at, mid) =>
-    olds.some(L => { const [x, y] = rot(at[0] - L.x, at[1] - L.y, -L.r); return font === L.fontName && Math.abs(y) < L.size * .2 && x > -L.size * .1 && x < L.w - L.size * .01; })
+  const veiled = new Set();    // lines with invisible text: what one sees there is a picture, and that stays
+  const shows = lettersOf(await pg.getOperatorList(), start, name => { try { return pg.commonObjs.get(name); } catch { return null; } }, (font, at, mid, unseen) =>
+    olds.some(L => { const [x, y] = rot(at[0] - L.x, at[1] - L.y, -L.r), hit = font === L.fontName && Math.abs(y) < L.size * .2 && x > -L.size * .1 && x < L.w - L.size * .01; if (hit && unseen) veiled.add(L); return hit; })
     || whites.some(o => { const [x, y] = rot(mid[0] - o.x, mid[1] - o.y, -o.r); return x > 0 && y > 0 && x < o.w && y < o.h; }));
   const r = rewrite(doc, node, start, shows, photos.map(o => pics[o.pic]));
-  return r && {save: r.save, gone: new Set([...p.objs.filter(o => o.cover && o.line != null), ...photos.filter(o => r.found.has(pics[o.pic])), ...whites].map(o => o.id))};
+  return r && {save: r.save, gone: new Set([...p.objs.filter(o => o.cover && o.line != null && !veiled.has(lines[o.line])), ...photos.filter(o => r.found.has(pics[o.pic])), ...whites].map(o => o.id))};
 }
 const covering = p => p.src >= 0 && p.objs.some(o => o.cover || o.t === 'white');
 async function leftover(p) {   // is something still in the file under a cover or a white-out, that only a picture of the page would remove?
@@ -1954,6 +1963,7 @@ async function build(flatten, pages = S.pages) {
   }
   for (let i = own.length - 1; i >= 0; i--) out.removePage(i);
   const fonts = {}, pics = {};
+  await loadScripts(pages.flatMap(p => p.objs.map(o => o.text || '')).join(''));
   for (const [n, p] of pages.entries()) {
     const pg = list[n] ? out.insertPage(n, list[n]) : out.insertPage(n, [p.w, p.h]);
     const vp = p.src < 0 ? null : (await docs[p.src].pdf.getPage(p.idx + 1)).getViewport({scale: 1});
@@ -1965,6 +1975,7 @@ async function build(flatten, pages = S.pages) {
     if (p.rot) pg.setRotation(PDFLib.degrees((pg.getRotation().angle + p.rot) % 360));
   }
 
+  await finishFonts(out, fonts);
   if (flatten) {
     const drawn = await pdfjsLib.getDocument({...drawing, data: await out.save({updateFieldAppearances: false})}).promise;
     for (const [n, p] of pages.entries()) {
@@ -2042,34 +2053,24 @@ async function write(doc, pg, toPdf, o, fonts, pics) {
       L.setLineCap(L.LineCapStyle.Round), L.setLineJoin(L.LineJoinStyle.Round),
       ...strokes(o).flatMap(l => l.map((q, i) => (i ? L.lineTo : L.moveTo)(...at(...q)))), L.stroke(), L.popGraphicsState());
   } else if (o.t === 'text' && o.text) {
-    const F = FONTS[o.font], name = PDFFONT[F ? F.fam : o.font][(o.b ? 1 : 0) + (o.i ? 2 : 0)], font = fonts[name] ||= await doc.embedFont(StandardFonts[name]), bl = baseline(o);
-    const plain = s => { try { font.encodeText(s); return true; } catch { return false; } };
+    const F = FONTS[o.font], name = PDFFONT[F ? F.fam : o.font][(o.b ? 1 : 0) + (o.i ? 2 : 0)], bl = baseline(o), slope = Math.atan2(y1 - y0, x1 - x0);
     for (const [n, raw] of o.text.split('\n').entries()) {
       const s = raw.replace(/\t/g, '    ');
       if (!s.trim()) continue;
-      const runs = [];         // [kind, text, start]: own = the PDF's own font, std = a built-in font, pic = a picture
-      if (!F) runs.push([plain(s) ? 'std' : 'pic', s, 0]);
-      else {
-        let i = 0;
-        for (const c of s) {
-          const k = c === ' ' || F.enc.has(c) ? 'own' : plain(c) && !F.full ? 'std' : 'pic', last = runs.at(-1);
-          if (last?.[0] === k) last[1] += c; else runs.push([k, c, i]);
-          i += c.length;
-        }
-      }
-      for (const [k, t, i] of runs) {
-        const off = i ? textWidth(o, s.slice(0, i)) : 0;
-        if (k === 'own') { if (t.trim()) writeOwn(doc, pg, at(off, (n * 1.2 + bl) * o.size), Math.atan2(y1 - y0, x1 - x0), o, F, t, fonts); }
-        else if (k === 'std') {
-          const [x, y] = at(off, (n * 1.2 + bl) * o.size);
-          pg.drawText(t, {x, y, size: o.size, font, color: rgb(o.color), rotate});
-        } else {               // the built-in PDF fonts lack ₹, Telugu, Hindi, emoji...: draw those as a picture
+      for (const [k, t, i] of split(o, s)) {
+        const off = i ? textWidth(o, s.slice(0, i)) : 0, start = at(off, (n * 1.2 + bl) * o.size);
+        if (!t.trim()) continue;
+        if (k === 'own') writeOwn(doc, pg, start, slope, o, F, t, fonts);
+        else if (SCRIPTS[k]) await writeShaped(doc, pg, start, slope, o, k, t, fonts);
+        else if (k === 'std') pg.drawText(t, {x: start[0], y: start[1], size: o.size, font: fonts[name] ||= await doc.embedFont(StandardFonts[name]), color: rgb(o.color), rotate});
+        else {                 // letters that no font here can put into a PDF, such as emoji: a picture, with invisible text over it
           const q = clamp(1200 / (o.size * 20), 4, 10), c = document.createElement('canvas'), x = c.getContext('2d'), padX = o.size * .3, w = textWidth(o, t) + 2 * padX, h = o.size * 1.8;
           c.width = Math.ceil(w * q); c.height = Math.ceil(h * q);
           x.font = cssFont(o, o.size * q); x.fontKerning = 'none'; x.fillStyle = o.color;
           x.fillText(t, padX * q, (.3 + bl) * o.size * q);
           const b = await new Promise(r => c.toBlob(r, 'image/png'));
           pg.drawImage(await doc.embedPng(await b.arrayBuffer()), box(off - padX, (n * 1.2 - .3) * o.size, c.width / q, c.height / q));
+          await writeHidden(doc, pg, start, slope, o.size, textWidth(o, t), t, fonts);
         }
       }
     }

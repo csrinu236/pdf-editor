@@ -71,7 +71,7 @@ const web = {
     <figure><img src="PHOTO">Figure 1: the hill<br>behind the house</figure><img src="PHOTO"><p>This is not a caption but the start of a paragraph that goes on for some lines under the photo, so it has to stay where it is when the photo is moved.</p>`,
   scan: `<style>@page{size:A4;margin:0}body{margin:0}img{width:210mm;height:297mm;display:block}</style><img src="SCAN">`
 };
-if (Object.keys(web).some(want)) {
+if ([...Object.keys(web), 'read'].some(want)) {
   const b = await launch({url: 'about:blank'}).catch(e => { throw e; });
   const [photo, scan] = await b.run(() => {
     const make = (w, h, f, type) => { const c = document.createElement('canvas'); c.width = w; c.height = h; f(c.getContext('2d')); return c.toDataURL(type, .9); };
@@ -88,6 +88,14 @@ if (Object.keys(web).some(want)) {
   for (const [name, html] of Object.entries(web)) if (want(name)) {
     await b.run(h => { document.open(); document.write('<!doctype html>' + h); document.close(); return new Promise(r => { onload = r; setTimeout(r, 1500); }); }, html.replaceAll('PHOTO', photo).replace('SCAN', scan));
     fs.writeFileSync(pdf(name), Buffer.from((await b.send('Page.printToPDF', {preferCSSPageSize: true, printBackground: true})).data, 'base64'));
+  }
+  if (want('read')) {          // a scan with invisible text over it, as scanning programs make them
+    const d = await L.PDFDocument.create(), p = d.addPage([595.28, 841.89]), f = await d.embedFont('Helvetica'), k = 595.28 / 1654;
+    p.drawImage(await d.embedJpg(scan), {x: 0, y: 0, width: 595.28, height: 841.89});
+    p.pushOperators(L.setTextRenderingMode(3));
+    ['This page is only a picture of text.', 'It has no letters that can be selected.', 'The number of the file is 4711.'].forEach((s, i) => p.drawText(s, {x: 200 * k, y: 841.89 - (460 + i * 80) * k, size: 40 * k * 1.12, font: f}));
+    p.pushOperators(L.setTextRenderingMode(0));
+    await save('read', d);
   }
   await b.close();
 }

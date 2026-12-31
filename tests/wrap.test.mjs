@@ -52,6 +52,7 @@ test('long text moves on to the next line, and the text stays justified', async 
   near(rows[2][3], ys[2], .05); near(rows[3][3], ys[3], .05);
   assert.deepEqual(now.filter(q => q[3] > 182).map(q => q[0]), was.filter(q => q[3] > 182).map(q => q[0]), 'other paragraphs are untouched');
   const [out] = await b.result();
+  assert.ok(out.letters.includes('SriJOHNEXAMPLESENIORTHETHIRD,sonofSri'), out.text);   // some of these letters are not in the PDF's font
   assert.ok(out.text.includes(', son of Sri Example Person, aged about 40 years, occupation: Business, residing at Plot 12, Example Colony, hereinafter called the DECLARANT.'), out.text);
   assert.equal(out.letters.split('occupation').length, 2, 'nothing is there twice');
   await b.key('z', {ctrl: true});
