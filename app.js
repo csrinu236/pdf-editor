@@ -194,7 +194,7 @@ async function writeBackup() {
   const changes = S.pages.reduce((n, p) => n + tidy(p.objs).filter(o => !o.by && !o.on).length, 0) + new Set(S.pages.flatMap(p => Object.keys(p.fill || {}).map(k => p.src + k))).size;
   if (!work.free) await claim(id);
   await stored('readwrite', s => {
-    for (const d of files) if (!has.has(d.id)) s('files').put({id: d.id, name: d.name, bytes: d.bytes});
+    for (const d of files) if (!has.has(d.id)) s('files').put({id: d.id, name: d.name, bytes: d.given});   // a locked file is kept locked
     for (const k of pics) if (!has.has(k)) { const {bytes, jpg, w, h} = assets[k]; s('pictures').put({id: k, bytes, jpg, w, h}); }
     return s('works').put({id, when: Date.now(), name: files[0].name, docs: files.map(d => d.id), pics, pages: now, done, changes});
   });
@@ -260,9 +260,9 @@ async function openWork(id) {
     if (!w.done) savedState = '';
     showKept();
   } catch (e) {
-    console.warn(e);
     work.free?.(); work.free = null;
-    toast(`That work could not be opened: ${e.message}`);
+    if (e !== stopped) console.warn(e);
+    if (e !== stopped) toast(`That work could not be opened: ${e.message}`);
     showRecent();
   }
   document.body.classList.remove('busy');
@@ -287,19 +287,16 @@ async function reattach() {    // load the fonts that restored text uses, and ch
 /* ---------- opening files ---------- */
 
 async function readPdf(file, id = uid()) {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let lib;
-  try {
-    lib = await PDFDocument.load(bytes, {updateMetadata: false});   // find out now, not at download, if it can be written
-  } catch (e) {
-    throw Error(/encrypt/i.test(e.message)
-      ? `${file.name} is locked with a password or permissions. Remove the lock first, then open it here.`
-      : `${file.name} can't be read. It may be damaged or not a PDF.`);
+  const given = new Uint8Array(await file.arrayBuffer()), read = b => PDFDocument.load(b, {updateMetadata: false});   // find out now, not at download, if it can be written
+  let lib, bytes = given, lock = null;
+  try { lib = await read(bytes); } catch (e) {
+    if (/encrypt/i.test(e.message)) { lock = await unlock(file.name, given); bytes = lock.bytes; lib = await read(bytes).catch(() => null); }
+    if (!lib) throw Error(`${file.name} can't be read. It may be damaged or not a PDF.`);
   }
   // fontExtraProperties keeps each font's file and character map, so that edits can use the PDF's own fonts
   const pdf = await openPdf({data: bytes.slice(), fontExtraProperties: true});
   lib.key = id;
-  return {id, name: file.name, bytes, pdf, lib, fields: await pdf.getFieldObjects().catch(() => null)};
+  return {id, name: file.name, bytes, given, pass: lock?.pass || '', held: !!lock?.held, pdf, lib, fields: await pdf.getFieldObjects().catch(() => null)};
 }
 
 async function pagesOf(pdf, src) {
@@ -333,8 +330,7 @@ async function openFiles(files, fresh) {
       }
     }
   } catch (e) {
-    console.error(e);
-    toast(e.message);
+    if (e !== stopped) { console.error(e); toast(e.message); }
   }
   document.body.classList.remove('busy');
 }
@@ -2180,6 +2176,8 @@ let left = [], autoName = '';  // the pages on which something hidden can't be t
 function saveOptions() {       // keep the download window in step with the chosen pages
   const chosen = pagesFrom($('savePages').value), hidden = left.filter(n => chosen?.includes(n)), some = chosen && chosen.length < S.pages.length, same = $('saveName').value === autoName, jpg = $('saveKind').value === 'jpg';
   $('dpiRow').hidden = !jpg;
+  $('passRow').hidden = $('passNote').hidden = jpg;
+  $('passNote').hidden ||= !(docs.some(d => d.pass || d.held));
   $('saveOk').disabled = !chosen;
   $('pagesBad').hidden = !!chosen;
   $('pagesBad').textContent = `Use page numbers from 1 to ${S.pages.length}, for example 1-3, 5`;
@@ -2197,6 +2195,9 @@ async function openSave() {
   document.body.classList.remove('busy');
   if ($('saveDlg').open) return;
   $('savePages').value = ''; $('saveKind').value = 'pdf';
+  $('savePass').value = docs[0].lockWith ?? docs.find(d => d.pass)?.pass ?? '';   // a locked PDF doesn't lose its lock unnoticed
+  if ($('savePass').type === 'text') $('passShow').click();
+  $('passNote').textContent = docs.some(d => d.pass) ? 'This is the password it was opened with. Clear it to save without one.' : 'It could only be changed with a password. Anyone who can open the downloaded copy can change it.';
   $('pagesRow').hidden = S.pages.length < 2;
   $('saveName').value = autoName;
   saveOptions();
@@ -2213,12 +2214,15 @@ function offer({name, blob}) {   // let the browser download it
 async function save() {
   const b = $('saveOk'), chosen = saveOptions();
   if (!chosen || !$('saveDlg').open) return;
+  if ($('saveKind').value === 'pdf' && passTooLong($('savePass').value)) { $('passNote').textContent = 'This password is too long for a PDF.'; $('passNote').hidden = false; $('savePass').focus(); return; }
   b.disabled = true; b.textContent = 'Preparing…';
   await new Promise(r => setTimeout(r, 30));
   try {
-    const jpg = $('saveKind').value === 'jpg', name = $('saveName').value.trim().replace(/[\\/:*?"<>|]/g, '-') || 'edited', pages = chosen.map(n => S.pages[n]);
+    const jpg = $('saveKind').value === 'jpg', pass = jpg ? '' : $('savePass').value, name = $('saveName').value.trim().replace(/[\\/:*?"<>|]/g, '-') || 'edited', pages = chosen.map(n => S.pages[n]);
+    const sealed = bytes => pass ? lockUp(bytes, pass) : bytes;
     const file = jpg ? await pagesAsJpg(pages, +$('saveDpi').value, name, n => { if (pages.length > 1) b.textContent = `Page ${n} of ${pages.length}…`; })
-      : {name: name + '.pdf', blob: new Blob([await build(!$('flatRow').hidden && $('flat').checked, pages)], {type: 'application/pdf'})};
+      : {name: name + '.pdf', blob: new Blob([await sealed(await build(!$('flatRow').hidden && $('flat').checked, pages))], {type: 'application/pdf'})};
+    if (!jpg) docs[0].lockWith = pass;
     offer(file);
     if (!jpg && chosen.length === S.pages.length) { savedState = hist[hi]; backup(); }   // a part of the pages is not the finished work
     $('saveDlg').close();

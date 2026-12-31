@@ -100,6 +100,8 @@
   <small id="pagesBad" class="bad" role="alert" hidden></small>
   <div class="row" id="saveAs"><label class="col">Save as <select id="saveKind"><option value="pdf">PDF</option><option value="jpg">JPG pictures</option></select></label>
     <label class="col" id="dpiRow">Quality <select id="saveDpi"><option value="150">For the screen (150 dpi)</option><option value="300">For printing (300 dpi)</option></select></label></div>
+  <div id="passRow"><label class="col">Password to open it <input id="savePass" type="password" autocomplete="new-password" placeholder="None"></label><button id="passShow" type="button">Show</button></div>
+  <small id="passNote" hidden></small>
   <label id="flatRow"><input type="checkbox" id="flat">
     <span>Also remove what is hidden on <span id="flatPages"></span>
       <small>Old text you changed, and what pictures show under a white-out or edit, is taken out of the file by itself. Here is something else under it, such as a drawing, that can't be taken out separately. Tick this to save those pages as pictures instead: nothing hidden is left, but their text can't be selected.</small></span></label>
@@ -110,6 +112,16 @@
   </div>
 </dialog>
 
+<dialog id="passDlg" aria-label="Password">
+  <form method="dialog">
+    <h2>This PDF is locked</h2>
+    <p><strong id="passName"></strong></p>
+    <p id="passWhy"></p>
+    <label class="col">Password <input id="passText" type="password" autocomplete="off"></label>
+    <small id="passBad" class="bad" role="alert" hidden></small>
+    <div class="row end"><span class="grow"></span><button id="passCancel" type="button">Cancel</button><button class="main" value="ok">Open</button></div>
+  </form>
+</dialog>
 <dialog id="readDlg" aria-label="Read the text of scanned pages">
   <h2>Read the text of scanned pages</h2>
   <p>The words in the picture become text that you can change, find and copy. This happens on your computer: nothing is uploaded.</p>
@@ -132,6 +144,7 @@
 <script src="wrap.js"></script>
 <script src="app.js"></script>
 <script src="find.js"></script>
+<script src="lock.js"></script>
 <script src="erase.js"></script>
 <script src="jpg.js"></script>
 <script src="forms.js"></script>
