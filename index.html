@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>PDF editor</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -37,8 +37,8 @@
     <button id="zfit" title="Fit to width"></button>
     <button id="zin" aria-label="Zoom in" title="Zoom in"></button>
     <span class="gap"></span>
-    <button id="findBtn" aria-pressed="false" title="Find and replace (Ctrl+F)">Find</button>
-    <button id="cmp" aria-pressed="false" title="Show the original, with your changes marked">Compare</button>
+    <button id="findBtn" aria-pressed="false" title="Find and replace (Ctrl+F)" aria-label="Find and replace"><span>Find</span></button>
+    <button id="cmp" aria-pressed="false" title="Show the original, with your changes marked" aria-label="Compare with the original"><span>Compare</span></button>
     <button id="reopen">Open another</button>
     <button id="save" class="main">Download</button>
   </header>
@@ -48,6 +48,7 @@
     <aside>
       <div id="thumbs"></div>
       <div id="asideFoot">
+        <button id="reopen2">Open another PDF</button>
         <button id="addPdf">Add a PDF</button>
         <button id="addBlank">Add blank page</button>
       </div>
@@ -93,10 +94,12 @@
 </dialog>
 
 <dialog id="saveDlg" aria-label="Download">
-  <h2>Download PDF</h2>
+  <h2>Download</h2>
   <label class="col">File name <input id="saveName" autocomplete="off"></label>
   <label class="col" id="pagesRow">Pages <input id="savePages" autocomplete="off" placeholder="All pages, or for example 1-3, 5"></label>
   <small id="pagesBad" class="bad" role="alert" hidden></small>
+  <div class="row" id="saveAs"><label class="col">Save as <select id="saveKind"><option value="pdf">PDF</option><option value="jpg">JPG pictures</option></select></label>
+    <label class="col" id="dpiRow">Quality <select id="saveDpi"><option value="150">For the screen (150 dpi)</option><option value="300">For printing (300 dpi)</option></select></label></div>
   <label id="flatRow"><input type="checkbox" id="flat">
     <span>Also remove what is hidden on <span id="flatPages"></span>
       <small>Old text you changed, and what pictures show under a white-out or edit, is taken out of the file by itself. Here is something else under it, such as a drawing, that can't be taken out separately. Tick this to save those pages as pictures instead: nothing hidden is left, but their text can't be selected.</small></span></label>
@@ -130,7 +133,9 @@
 <script src="app.js"></script>
 <script src="find.js"></script>
 <script src="erase.js"></script>
+<script src="jpg.js"></script>
 <script src="forms.js"></script>
 <script src="read.js"></script>
+<script src="phone.js"></script>
 </body>
 </html>

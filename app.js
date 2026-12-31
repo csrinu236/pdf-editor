@@ -36,7 +36,7 @@ async function unpack(file, name) {
 }
 const drawing = {              // options for every PDF that pdf.js opens
   isEvalSupported: false,      // a PDF never gets to run code of its own
-  isImageDecoderSupported: true,   // scans open many times faster with the browser's own JPEG decoder; see tools/pdfjs-patch.mjs
+  isImageDecoderSupported: typeof ImageDecoder === 'function',   // not on iPhones, nor at a plain http address; scans open many times faster with the browser's own JPEG decoder; see tools/pdfjs-patch.mjs
   StandardFontDataFactory: class { fetch({filename}) { return unpack('symbols', filename); } },   // Symbol and ZapfDingbats, when a PDF doesn't bring them
   CMapReaderFactory: class { async fetch({name}) { return {cMapData: await unpack('cmaps', name), isCompressed: true}; } }   // Chinese, Japanese and Korean text
 };
@@ -93,6 +93,7 @@ const ICON = {
   pen: 'M4 20l1-5L16 4l4 4L9 19z', tick: 'M4 13l5 5L20 6', cross: 'M6 6l12 12M18 6L6 18',
   undo: 'M9 6L4 11l5 5M4 11h10a6 6 0 010 12', redo: 'M15 6l5 5-5 5M20 11H10a6 6 0 000 12', minus: 'M5 12h14', plus: 'M5 12h14M12 5v14',
   pages: 'M4 4h6v16H4zM14 4h6M14 9h6M14 14h6M14 19h6', turn: 'M19 5v5h-5M19 10a8 8 0 10 1 5', copy: 'M8 8h12v12H8zM4 16V4h12',
+  find: 'M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5', cmp: 'M4 5h7v14H4zM13 5h7v14h-7z',
   crop: 'M7 2v15h15M2 7h15v15', up: 'M6 14l6-6 6 6', down: 'M6 10l6 6 6-6', bin: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13'
 };
 const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
@@ -301,10 +302,10 @@ async function readPdf(file, id = uid()) {
   return {id, name: file.name, bytes, pdf, lib, fields: await pdf.getFieldObjects().catch(() => null)};
 }
 
-async function pagesOf(src) {
+async function pagesOf(pdf, src) {
   const out = [];
-  for (let idx = 0; idx < docs[src].pdf.numPages; idx++) {
-    const vp = (await docs[src].pdf.getPage(idx + 1)).getViewport({scale: 1});
+  for (let idx = 0; idx < pdf.numPages; idx++) {
+    const vp = (await pdf.getPage(idx + 1)).getViewport({scale: 1});
     out.push({id: uid(), src, idx, rot: 0, w: vp.width, h: vp.height, objs: []});
   }
   return out;
@@ -316,14 +317,14 @@ async function openFiles(files, fresh) {
     for (const f of files) {
       const d = await readPdf(f);
       if (fresh) {
-        docs = [d];
-        S.pages = await pagesOf(0);
+        const pages = await pagesOf(d.pdf, 0);   // then all at once: the old pages must not look themselves up in the new file
+        docs = [d]; S.pages = pages;
         begin();
         fresh = false;
       } else {
         finish();
         docs.push(d);
-        const added = await pagesOf(docs.length - 1);
+        const added = await pagesOf(d.pdf, docs.length - 1);
         S.pages.push(...added);
         layout();
         commit();
@@ -411,23 +412,26 @@ async function paint(v) {
   v.task?.cancel();
   if (p.src < 0) { v.lines = []; return; }
   const pg = await docs[p.src].pdf.getPage(p.idx + 1);
-  if (v.scale !== want) return;
+  if (v.scale !== want || v.gone) return;
   const vp = pg.getViewport({scale: want}), c = document.createElement('canvas');
   c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
   c.style.width = c.width / want + 'px'; c.style.height = c.height / want + 'px';   // one canvas pixel to one screen pixel
-  if (!v.fields) { v.fields = docs[p.src].fields ? await fieldsOf(pg) : []; if (v.fields.length) drawFields(page(p.id) || p); if (v.scale !== want) return; }
+  if (!v.fields) { v.fields = docs[p.src].fields ? await fieldsOf(pg) : []; if (v.gone) return; if (v.fields.length) drawFields(page(p.id) || p); if (v.scale !== want) return; }
   const task = v.task = pg.render({canvasContext: c.getContext('2d'), viewport: vp, ...(v.fields.length && {annotationMode: pdfjsLib.AnnotationMode.ENABLE_FORMS})});   // the fields themselves are inputs
   try { await task.promise; } catch (e) {
     if (e.name !== 'RenderingCancelledException') { console.error(e); toast('A page could not be drawn'); }
     return;
   }
-  if (v.scale !== want) return;
+  if (v.scale !== want || v.gone) return;
   v.ink.replaceChildren(c);
   v.canvas = c;
   if (v.main && !v.lines) {
     v.read = p.ocr?.id;
-    v.lines = await linesFor(p); drawLines(p);
+    v.lines = await linesFor(p);
+    if (v.gone) return;
+    drawLines(p);
     ({rules: v.rules, pics: v.pics, art: v.art} = await marksFor(p));
+    if (v.gone) return;
     if (v.pics.length) drawLines(p);
     scanBar(page(p.id) || p);
   }
@@ -436,7 +440,7 @@ async function paint(v) {
 function layout() {            // match the DOM to S.pages
   if (!page(cur)) cur = S.pages[0].id;
   for (const [map, host, obs] of [[V, pagesEl, near], [T, thumbsEl, nearT]]) {
-    for (const [id, v] of map) if (!page(id)) { obs.unobserve(v.watch); v.root.remove(); map.delete(id); }
+    for (const [id, v] of map) if (!page(id)) { obs.unobserve(v.watch); v.root.remove(); map.delete(id); v.gone = true; }
     S.pages.forEach((p, n) => {
       let v = map.get(p.id);
       if (!v) {
@@ -1280,6 +1284,7 @@ function startEdit(p, o) {
   getSelection().removeAllRanges();
   getSelection().addRange(r);
   props();
+  legible();
 }
 function redrawAround(p, o, e) {   // redraw a page's objects, but leave the one being typed in alone
   const box = V.get(p.id).objsEl, i = p.objs.indexOf(o);
@@ -1351,7 +1356,7 @@ const spot = (e, sheet) => { const b = sheet.getBoundingClientRect(); return [(e
 
 let drag = null;
 view.addEventListener('pointerdown', e => {
-  if (e.button || e.clientX > view.getBoundingClientRect().left + view.clientWidth) return;
+  if (!e.isPrimary || e.button || e.clientX > view.getBoundingClientRect().left + view.clientWidth) return;   // a second finger does nothing by itself
   if (comparing()) { compare(false); return; }
   if (e.target.closest?.('.field')) { finish(); return; }
   const oe = e.target.closest?.('.o');
@@ -1361,7 +1366,7 @@ view.addEventListener('pointerdown', e => {
   const p = page(sheet.dataset.id), s0 = spot(e, sheet);
   setCur(p.id);
   if (tool === 'edit') {
-    const hd = e.target.closest('[data-h]'), le = e.target.closest('.line'), pe = e.target.closest('.pic');
+    const hd = e.target.closest('[data-h]'), pe = e.target.closest('.pic'), le = e.target.closest('.line') || (e.pointerType === 'touch' && !oe && !hd && !pe ? nearLine(sheet, e.clientX, e.clientY) : null);
     if (hd || oe) {
       const id = oe.dataset.id, again = sel === id;
       select(id);
@@ -1387,6 +1392,7 @@ view.addEventListener('pointermove', e => {
   const {p, s0, sheet, mode, o0} = drag, s = spot(e, sheet), dx = s[0] - s0[0], dy = s[1] - s0[1];
   if (!drag.moved && Math.hypot(dx, dy) * z < 3) return;
   let o = drag.o;
+  if (!drag.moved) drag.objs = JSON.stringify(p.objs);
   if (!drag.moved && o?.t === 'img' && !crop) { takeCaption(p, o); drag.caps = captions(p, o); }
   drag.moved = true;
   if (mode === 'line' || mode === 'text') return;
@@ -1450,7 +1456,17 @@ function endDrag() {
   if (moved) { commit(); props(); }
 }
 view.addEventListener('pointerup', endDrag);
-view.addEventListener('pointercancel', () => { if (drag?.mode === 'pic') { const p = drag.p; drag = null; drawLines(p); } else endDrag(); });
+function dropDrag() {          // the browser took the finger's movement for scrolling, or a second finger came down: nothing was meant to happen
+  if (!drag) return;
+  const {mode, p, objs, moved, c0} = drag;
+  drag = null;
+  if (!moved) return;
+  if (mode === 'pic') { drawLines(p); return; }
+  if (c0) Object.assign(crop, c0);
+  p.objs = JSON.parse(objs);
+  drawObjs(p);
+}
+view.addEventListener('pointercancel', dropDrag);
 
 function shapeFrom(p, t, a, b, pts, even) {   // a and b are points on the page as displayed
   const o = {id: uid(), t, r: upright(p), ...style[kind(t)]};
@@ -1505,7 +1521,7 @@ function props() {
   if (k === 'shape') h += `<label><input id="pFilled" type="checkbox" data-fill ${s.fill ? 'checked' : ''}> Fill</label>${s.fill ? `<input id="pFill" type="color" data-k="fill" value="${s.fill}" aria-label="Fill colour">` : ''}`;
   if (o?.t === 'img') h += `<button data-do="swap">${icon('image')}Replace</button><button data-do="crop">${icon('crop')}Crop</button><button data-do="turn">${icon('turn')}Rotate</button>`;
   if (o) h += `<button data-do="copy">${icon('copy')}Duplicate</button><button data-do="bin">${icon('bin')}Delete</button>`;
-  else h += `<span>${HINT[t] || 'Drag on the page to draw it. Hold Shift to keep it even.'}</span>`;
+  else h += `<span>${finger.matches ? (HINT[t] || 'Drag on the page to draw it.').replace(/^Click/, 'Tap') : HINT[t] || 'Drag on the page to draw it. Hold Shift to keep it even.'}</span>`;
   if (o?.t === 'text' && o.old) h += '<span class="was">Before: <s></s></span>';
   if (crop) h = '<span>Drag the edges of the frame to choose the part to keep.</span><button data-do="cropOk" class="main">Crop</button><button data-do="cropNo">Cancel</button>';
   if (comparing()) h = '<span>This is the original. The places you changed are marked in yellow. Click Compare again to see your version.</span>';
@@ -1598,7 +1614,7 @@ view.addEventListener('scroll', () => {
   const v = [...V.values()].find(v => { const b = v.root.getBoundingClientRect(); return b.top <= mid && b.bottom + 18 > mid; });
   if (v) setCur(v.id);
 });
-view.addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); setZoom(z * (e.deltaY < 0 ? 1.12 : 1 / 1.12)); } }, {passive: false});
+view.addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); zoomTo(z * (e.deltaY < 0 ? 1.12 : 1 / 1.12), e.clientX, e.clientY); } }, {passive: false});
 
 /* ---------- pages ---------- */
 
@@ -2162,11 +2178,12 @@ function pagesFrom(text) {     // '1-3, 5' as page indexes; null if it can't be 
 }
 let left = [], autoName = '';  // the pages on which something hidden can't be taken out by itself
 function saveOptions() {       // keep the download window in step with the chosen pages
-  const chosen = pagesFrom($('savePages').value), hidden = left.filter(n => chosen?.includes(n)), some = chosen && chosen.length < S.pages.length, same = $('saveName').value === autoName;
+  const chosen = pagesFrom($('savePages').value), hidden = left.filter(n => chosen?.includes(n)), some = chosen && chosen.length < S.pages.length, same = $('saveName').value === autoName, jpg = $('saveKind').value === 'jpg';
+  $('dpiRow').hidden = !jpg;
   $('saveOk').disabled = !chosen;
   $('pagesBad').hidden = !!chosen;
   $('pagesBad').textContent = `Use page numbers from 1 to ${S.pages.length}, for example 1-3, 5`;
-  $('flatRow').hidden = !hidden.length;
+  $('flatRow').hidden = jpg || !hidden.length;   // a picture holds only what one sees
   $('flatPages').textContent = (hidden.length > 1 ? 'pages ' : 'page ') + hidden.map(n => n + 1).join(', ');
   autoName = docs[0].name.replace(/\.pdf$/i, '') + (some ? `-page${chosen.length > 1 ? 's' : ''}-${$('savePages').value.trim().replace(/[,;]\s*/g, '_')}` : '-edited');
   if (same) $('saveName').value = autoName;
@@ -2179,12 +2196,19 @@ async function openSave() {
   for (const [n, p] of S.pages.entries()) if (await leftover(p).catch(() => true)) left.push(n);
   document.body.classList.remove('busy');
   if ($('saveDlg').open) return;
-  $('savePages').value = '';
+  $('savePages').value = ''; $('saveKind').value = 'pdf';
   $('pagesRow').hidden = S.pages.length < 2;
   $('saveName').value = autoName;
   saveOptions();
   $('saveDlg').showModal();
   $('saveName').select();
+}
+function offer({name, blob}) {   // let the browser download it
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 async function save() {
   const b = $('saveOk'), chosen = saveOptions();
@@ -2192,17 +2216,16 @@ async function save() {
   b.disabled = true; b.textContent = 'Preparing…';
   await new Promise(r => setTimeout(r, 30));
   try {
-    const bytes = await build(!$('flatRow').hidden && $('flat').checked, chosen.map(n => S.pages[n])), a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([bytes], {type: 'application/pdf'}));
-    a.download = ($('saveName').value.trim().replace(/[\\/:*?"<>|]/g, '-') || 'edited') + '.pdf';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-    if (chosen.length === S.pages.length) { savedState = hist[hi]; backup(); }   // a part of the pages is not the finished work
+    const jpg = $('saveKind').value === 'jpg', name = $('saveName').value.trim().replace(/[\\/:*?"<>|]/g, '-') || 'edited', pages = chosen.map(n => S.pages[n]);
+    const file = jpg ? await pagesAsJpg(pages, +$('saveDpi').value, name, n => { if (pages.length > 1) b.textContent = `Page ${n} of ${pages.length}…`; })
+      : {name: name + '.pdf', blob: new Blob([await build(!$('flatRow').hidden && $('flat').checked, pages)], {type: 'application/pdf'})};
+    offer(file);
+    if (!jpg && chosen.length === S.pages.length) { savedState = hist[hi]; backup(); }   // a part of the pages is not the finished work
     $('saveDlg').close();
   } catch (e) {
     console.error(e);
     $('saveDlg').close();
-    toast(`The PDF could not be written: ${e.message}`);
+    toast(`The file could not be written: ${e.message}`);
   }
   b.disabled = false; b.textContent = 'Download';
 }
@@ -2215,6 +2238,8 @@ $('filePdf').onchange = e => { const f = [...e.target.files]; e.target.value = '
 $('openBtn').onclick = () => pick(true);
 $('blankBtn').onclick = openBlank;
 $('reopen').onclick = async () => { finish(); await backupNow(); if (!unsafe() || confirm('Open another PDF? Changes you have not downloaded will be lost.')) pick(true); };
+for (const [id, n] of [['findBtn', 'find'], ['cmp', 'cmp']]) $(id).insertAdjacentHTML('afterbegin', icon(n));
+$('reopen2').onclick = () => $('reopen').click();
 $('undo').innerHTML = icon('undo'); $('redo').innerHTML = icon('redo'); $('zout').innerHTML = icon('minus'); $('zin').innerHTML = icon('plus'); $('pagesBtn').innerHTML = icon('pages');
 $('findPrev').innerHTML = icon('up'); $('findNext').innerHTML = icon('down'); $('findClose').innerHTML = icon('cross');
 $('undo').onclick = () => travel(-1);
@@ -2228,7 +2253,7 @@ $('save').onclick = openSave;
 $('saveCancel').onclick = () => $('saveDlg').close();
 $('saveOk').onclick = save;
 $('saveName').onkeydown = $('savePages').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); save(); } };
-$('savePages').oninput = saveOptions;
+$('savePages').oninput = $('saveKind').onchange = saveOptions;
 if (innerWidth < 760) $('app').classList.add('nopages');
 
 addEventListener('keydown', e => {

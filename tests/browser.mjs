@@ -15,10 +15,10 @@ const CHROME = process.env.CHROME || ['google-chrome', 'google-chrome-stable', '
 const KEYS = {Enter: 13, Escape: 27, Delete: 46, Backspace: 8, Tab: 9, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, End: 35, Home: 36};
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-export async function launch({scale = 1, size = '1366,900', url = EDITOR, profile} = {}) {
+export async function launch({scale = 1, size = '1366,900', url = EDITOR, profile, flags = []} = {}) {
   if (!CHROME) throw Error('No Chrome found. Set CHROME=/path/to/chrome');
   const own = !profile, dir = profile || fs.mkdtempSync(path.join(os.tmpdir(), 'pdf-editor-test-'));
-  const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--disable-background-timer-throttling', `--window-size=${size}`, `--force-device-scale-factor=${scale}`, 'about:blank'], {stdio: ['ignore', 'ignore', 'pipe'], detached: true});
+  const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--disable-background-timer-throttling', `--window-size=${size}`, `--force-device-scale-factor=${scale}`, ...flags, 'about:blank'], {stdio: ['ignore', 'ignore', 'pipe'], detached: true});
   process.once('exit', () => { try { process.kill(-proc.pid, 'SIGKILL'); if (own) fs.rmSync(dir, {recursive: true, force: true, maxRetries: 10}); } catch { /* closed already */ } });   // also after a crash
   const ws = await new Promise((ok, no) => {
     let out = '';
@@ -50,9 +50,9 @@ export async function launch({scale = 1, size = '1366,900', url = EDITOR, profil
       async go(to = url) { await t.send('Page.navigate', {url: to}); await sleep(150); await t.until(() => document.readyState === 'complete' && typeof openFiles === 'function'); },
       async give(input, ...files) { const {root} = await t.send('DOM.getDocument'), {nodeId} = await t.send('DOM.querySelector', {nodeId: root.nodeId, selector: input}); await t.send('DOM.setFileInputFiles', {nodeId, files}); },
       async open(name) {       // start afresh with a sample PDF
-        await t.run(() => { pickFresh = true; docs = []; savedState = stateNow?.() ?? ''; });
+        await t.run(() => { pickFresh = true; window.lastDoc = docs[0]; savedState = stateNow?.() ?? ''; });
         await t.give('#filePdf', name.includes('/') ? name : pdf(name));
-        await t.until(() => docs.length === 1 && hi === 0 && V.get(S.pages[0].id)?.pics);
+        await t.until(() => docs.length === 1 && docs[0] !== lastDoc && hi === 0 && V.get(S.pages[0].id)?.pics);
       },
       box: sel => t.run(q => { const b = document.querySelector(q)?.getBoundingClientRect(); return b && {x: b.x, y: b.y, w: b.width, h: b.height, cx: b.x + b.width / 2, cy: b.y + b.height / 2}; }, sel),
       mouse: (type, x, y, down) => t.send('Input.dispatchMouseEvent', {type, x, y, button: type === 'mouseMoved' && !down ? 'none' : 'left', buttons: down ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1}),

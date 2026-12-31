@@ -47,7 +47,7 @@ header{border-bottom:1px solid var(--line)}
 #props label{display:flex;align-items:center;gap:6px}
 #props button{min-height:34px;color:var(--ink);padding:0 10px}
 #props button[aria-pressed=true]{background:var(--hover);border-color:var(--dim)}
-#props select,#props input[type=number],dialog input:not([type]){height:34px;border:1px solid var(--line);border-radius:6px;background:var(--bar);color:var(--ink);padding:0 8px}
+#props select,dialog select,#props input[type=number],dialog input:not([type]){height:34px;border:1px solid var(--line);border-radius:6px;background:var(--bar);color:var(--ink);padding:0 8px}
 #props input[type=number]{width:68px}
 .was{max-width:46ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #cmp[aria-pressed=true]{background:var(--ink);color:var(--bar)}
@@ -73,7 +73,8 @@ aside{width:176px;flex:none;background:var(--bar);border-right:1px solid var(--l
 .acts button:hover{background:var(--line)}
 .acts svg.i{width:16px;height:16px}
 
-#view{flex:1;overflow:auto scroll;outline:none}
+#view{flex:1;overflow:auto scroll;outline:none;touch-action:pan-x pan-y;overscroll-behavior:contain}
+#reopen2,header button>span+svg,#findBtn svg,#cmp svg{display:none}
 #pages{display:flex;flex-direction:column;align-items:center;gap:18px;padding:18px;width:max-content;min-width:100%}
 .sheet{position:relative;background:#fff;overflow:hidden;box-shadow:0 1px 5px #0004;flex:none;color-scheme:light;color:#000}
 .base{position:absolute;left:0;top:0;transform-origin:0 0}
@@ -139,6 +140,7 @@ dialog h2{margin:0 0 14px;font-size:22px;line-height:1.1}
 .scanbar button{background:var(--sel);color:#fff;border-radius:6px;padding:6px 12px}
 dialog label{display:flex;gap:10px;align-items:center}
 dialog label.col+label.col{margin-top:12px}
+#saveAs{margin-top:12px;gap:16px}#saveAs label.col{margin:0;flex:1}
 dialog label.col{flex-direction:column;align-items:stretch;gap:4px}
 #sigOld{display:flex;gap:8px;overflow-x:auto;padding:10px 0 0}
 #sigOld button{height:52px;background:#fff;border-color:var(--line);flex:none}
@@ -169,8 +171,20 @@ small{display:block;color:var(--dim);font-size:13.5px;margin-top:3px}
 
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111;color:#fff;padding:11px 16px;border-radius:8px;max-width:min(560px,92vw);opacity:0;pointer-events:none;transition:opacity .15s;z-index:9}
 #toast.show{opacity:1}
+@media(pointer:coarse){        /* fingers need bigger targets than a mouse, and iPhones zoom into fields with small letters */
+  button{min-height:44px}
+  #props,#props select,#props input,dialog input,dialog select,#find input{font-size:16px}
+  .h::after{content:"";position:absolute;inset:calc(-14px/var(--z))}
+  #view{scrollbar-width:thin}#tools,#props{scrollbar-width:none}
+  .thumb .acts button{min-width:0}
+}
 @media(max-width:760px){
-  #fname{max-width:40vw}#kept:not(.bad),#reopen,#zin,#zout,.gap{display:none}
+  header,#tools,#props{padding-inline:max(6px,env(safe-area-inset-left)) max(6px,env(safe-area-inset-right))}
+  header button{padding:0 9px}header #save{padding:0 12px}#zfit{width:56px}
+  #fname,#kept:not(.bad),#reopen,#zin,#zout,.gap,#findBtn span,#cmp span{display:none}
+  #kept.bad{overflow:hidden;text-overflow:ellipsis}
+  #findBtn svg,#cmp svg,#reopen2{display:inline-flex}
+  dialog{padding:18px;max-height:calc(100dvh - 24px)}
   main{position:relative}aside{position:absolute;z-index:3;inset:0 auto 0 0}#find{position:absolute;z-index:3;inset:0 0 0 auto;width:min(344px,92vw)}
   #tools button span{display:none}#tools button{min-width:42px;justify-content:center}
 }

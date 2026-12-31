@@ -34,3 +34,18 @@ test('without background threads it still works', async () => {
   assert.deepEqual(await b.run(() => [!!drawing.worker, typeof pdfjsWorker]), [false, 'object']);
   assert.ok((await b.result())[0].letters.includes('DEEDOFEXAMPLE'));
 });
+
+test('opening another file while the pages of this one are still being drawn', async () => {
+  await b.open('scan');
+  await b.run(() => { window.mixed = 0; const doc = docs[0], id = S.pages[0].id, slow = pagesOf; pagesOf = async (...a) => { const r = await slow(...a); await new Promise(r => setTimeout(r, 200)); return r; }; window.watch = setInterval(() => { mixed += docs[0] !== doc && S.pages[0].id === id; }, 5); });
+  await b.open('deed');
+  assert.equal(await b.run(() => { clearInterval(watch); return mixed; }), 0, 'old pages never belong to the new file');
+  for (const name of ['photo', 'lines', 'deed']) {
+    await b.run(() => { for (const v of V.values()) { v.scale = 0; v.lines = null; paint(v); } });
+    await b.open(name);
+    assert.deepEqual(await b.run(() => [docs.length, S.pages.length === docs[0].pdf.numPages, V.size === S.pages.length]), [1, true, true]);
+  }
+  await b.run(() => new Promise(r => setTimeout(r, 300)));
+  assert.ok(await b.run(() => V.get(S.pages[0].id).lines.some(l => l.text.includes('DEED OF EXAMPLE'))));
+  assert.deepEqual(b.errors.splice(0), []);
+});
