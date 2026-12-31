@@ -92,15 +92,14 @@ test('a paragraph can become longer; a warning comes when it runs into something
   quiet();
 });
 
-test('a click into the next line while the paragraph is wrapped again edits that line', async () => {
+test('a click into the next line of a paragraph that was just changed goes on there', async () => {
   await b.open('deed');
   await b.line('Sri JOHN'); await b.type('Sri JOHN EXAMPLE SENIOR THE THIRD');
-  const l = await b.run(() => { const n = V.get(S.pages[0].id).lines.findIndex(L => L.text.startsWith('occupation')), r = document.querySelector(`#pages .line[data-n="${n}"]`).getBoundingClientRect(); return [r.x + 200, r.y + r.height / 2]; });
+  const l = await b.run(() => { const r = editing.e.children[1].getBoundingClientRect(); return [r.x + 1, r.y + r.height / 2]; });
   await b.click(...l);
-  await b.until(() => editing);
-  assert.equal(await b.run(() => editing.o.text.startsWith('aged about 40 years, occupation')), true);
-  await b.type('Changed'); await b.key('Escape'); await b.key('Escape');
-  assert.ok((await b.result())[0].text.includes('Changed'));
+  assert.equal(await b.run(() => editing.para.rows[1].from === editing.para.caret[0]), true);
+  await b.type('Changed '); await b.key('Escape'); await b.key('Escape');
+  assert.ok((await b.result())[0].text.includes('Person, Changed aged about'), (await b.result())[0].text);
   quiet();
 });
 

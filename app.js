@@ -1193,7 +1193,7 @@ async function editLine(p, n) {
   p.objs.push(o);
   startEdit(p, o);
 }
-const look = o => JSON.stringify([o.text, o.size, o.font, o.b, o.i, o.fat || 0, o.color, o.x.toFixed(1), o.y.toFixed(1), o.key, o.t === 'img' ? [o.w.toFixed(1), o.h.toFixed(1), o.r] : 0]);
+const look = o => JSON.stringify([o.text, o.size, o.font, o.b, o.i, o.fat || 0, o.color, o.x.toFixed(1), o.y.toFixed(1), o.key, o.t === 'img' ? [o.w.toFixed(1), o.h.toFixed(1), o.r] : 0]) + (o.brk ? 'brk' : '');
 
 /* ---------- objects on screen ---------- */
 
@@ -1221,6 +1221,12 @@ function covers(p) {
 }
 
 const seat = o => `translate(${o.x}px,${o.y}px) rotate(${o.r}deg)${o.t === 'text' ? ` translateY(${settle(o)}px)` : ''}`;   // not left and top: browsers round those to whole pixels
+function dress({style: s}, o) {   // font and colour of text
+  s.font = cssFont(o, o.size).replace('px ', 'px/1.2 ');
+  s.fontKerning = s.fontVariantLigatures = 'none';   // setting the font turns them on again; PDF text has neither
+  s.color = o.color;
+  s.webkitTextStroke = o.fat ? `${o.fat * o.size}px ${o.color}` : '0';
+}
 function objEl(o, live) {
   const e = document.createElement('div'), s = e.style, on = live && o.id === sel;
   e.className = `o ${o.t}`;
@@ -1230,10 +1236,7 @@ function objEl(o, live) {
   if (o.w != null) { s.width = o.w + 'px'; s.height = o.h + 'px'; }
   else if (o.p) s.width = s.height = '1px';   // browsers skip an svg of no size
   if (o.t === 'text') {
-    s.font = cssFont(o, o.size).replace('px ', 'px/1.2 ');
-    s.fontKerning = s.fontVariantLigatures = 'none';   // setting the font turns them on again; PDF text has neither
-    s.color = o.color;
-    if (o.fat) s.webkitTextStroke = `${o.fat * o.size}px ${o.color}`;
+    dress(e, o);
     e.textContent = o.text;
     space(e, o);
     if (!o.text) e.hidden = true;
@@ -1331,20 +1334,25 @@ function redrawAround(p, o, e) {   // redraw a page's objects, but leave the one
 const told = new Set();        // letters that a font lacks, once they have been mentioned
 function stopEdit() {
   if (!editing) return;
-  const {e, p, o, before} = editing, miss = lacking(o);
+  if (editing.para) return closePara();
+  const {e, p, o, before} = editing;
   editing = null;
-  if (miss.length && !told.has(o.font + miss.join(''))) {
-    told.add(o.font + miss.join(''));
-    if (!FONTS[o.font].full) toast(`The font inside this PDF has no ${miss.join(' ')} so a similar font is used for ${miss.length > 1 ? 'those' : 'that'}.`);
-  }
-  const kinds = Object.values(SCRIPTS).filter(s => FONTS[o.font] && s.test.test(o.old || '') && o.text !== o.old).map(s => s.name).join(' and ');
-  if (kinds && !told.has(kinds)) { told.add(kinds); toast(`The ${kinds} text in the lines you change is now in the font Noto Sans ${kinds}. Check that it still reads right.`); }
+  tellFont(o);
   e.onblur = null;
   e.blur();
   if (o.text !== before) wrap(p, o);
   drawObjs(p);
   drawThumb(p);
   ready();
+}
+function tellFont(o) {         // say, once, if changed text can't be in its own font
+  const miss = lacking(o);
+  if (miss.length && !told.has(o.font + miss.join(''))) {
+    told.add(o.font + miss.join(''));
+    if (!FONTS[o.font].full) toast(`The font inside this PDF has no ${miss.join(' ')} so a similar font is used for ${miss.length > 1 ? 'those' : 'that'}.`);
+  }
+  const kinds = Object.values(SCRIPTS).filter(s => FONTS[o.font] && s.test.test(o.old || '') && o.text !== o.old).map(s => s.name).join(' and ');
+  if (kinds && !told.has(kinds)) { told.add(kinds); toast(`The ${kinds} text in the lines you change is now in the font Noto Sans ${kinds}. Check that it still reads right.`); }
 }
 function wrap(p, o) {          // fit an edited line into its paragraph
   const more = rewrap(p, o);
@@ -1376,7 +1384,7 @@ function addObj(p, o) {
 function copyOf(o) {
   const c = JSON.parse(JSON.stringify(o));
   delete c.cover; delete c.was; delete c.line;
-  for (const k of ['pic', 'cap', 'on', 'at', 'by', 'align', 'before', 'after', 'shift', 'old', 'len']) delete c[k];
+  for (const k of ['pic', 'cap', 'on', 'at', 'by', 'align', 'before', 'after', 'shift', 'old', 'len', 'brk']) delete c[k];
   c.id = uid(); c.x += 12; c.y += 12;
   return c;
 }
@@ -1423,6 +1431,7 @@ view.addEventListener('pointerdown', e => {
   }
   view.setPointerCapture(e.pointerId);
 });
+view.addEventListener('pointerdown', e => { if (drag) drag.at = [e.clientX, e.clientY]; });
 
 view.addEventListener('pointermove', e => {
   if (!drag) return;
@@ -1432,6 +1441,7 @@ view.addEventListener('pointermove', e => {
   if (!drag.moved) drag.objs = JSON.stringify(p.objs);
   if (!drag.moved && o?.t === 'img' && !crop) { takeCaption(p, o); drag.caps = captions(p, o); }
   drag.moved = true;
+  if (mode === 'line' && e.pointerType === 'mouse') drag.to = [e.clientX, e.clientY];   // selects words from there to here
   if (mode === 'line' || mode === 'text') return;
   if (mode === 'pic') {
     const el = V.get(p.id).linesEl.querySelector(`.pic[data-n="${drag.n}"]`);
@@ -1466,11 +1476,11 @@ view.addEventListener('pointermove', e => {
 
 function endDrag() {
   if (!drag) return;
-  const {mode, p, s0, moved, o, again, n, by, c0} = drag;
+  const {mode, p, s0, moved, o, again, n, by, c0} = drag, drag0 = drag;
   drag = null;
   if (c0) return;
   if (mode === 'pic') { editPic(p, n, ...(moved && by || [])).then(() => drawLines(p)); return; }
-  if (mode === 'line') { if (!moved) editLine(p, n); return; }
+  if (mode === 'line') { if (!moved || drag0.to) openLine(p, n, drag0.at, drag0.to); return; }
   if (mode === 'text') {
     const f = style.text, [x, y] = toBase(p, s0[0], s0[1] - f.size * .7);
     const t = {id: uid(), t: 'text', x, y, r: upright(p), text: '', ...f};
@@ -1491,6 +1501,7 @@ function endDrag() {
     props();
     return;
   }
+  if (!moved && o.t === 'text' && openPara(p, o, drag0.at)) return;
   if (!moved && again && o.t === 'text') return startEdit(p, o);
   if (moved) { if (o.paper) { o.color = paperAt(V.get(p.id), p, o); drawObjs(p); } commit(); props(); }
 }
@@ -1550,7 +1561,7 @@ const HINT = {
   tick: 'Click to place a tick.', cross: 'Click to place a cross.'
 };
 function props() {
-  const [, o] = selected(), t = o ? o.t : tool, k = kind(t), s = o || style[k], P = $('props'), own = [s?.own, s?.font].find(f => FONTS[f]);
+  const M = editing?.para, o = M ? {...M.look, t: 'text', old: ''} : selected()[1], t = o ? o.t : tool, k = kind(t), s = o || style[k], P = $('props'), own = [s?.own, s?.font].find(f => FONTS[f]);
   let h = '';
   if (k === 'text') h += `<select id="pFont" data-k="font" aria-label="Font">${own ? `<option value="${own}" ${s.font === own ? 'selected' : ''}></option>` : ''}${['Helvetica', 'Times', 'Courier'].map(f => `<option ${s.font === f ? 'selected' : ''}>${f}</option>`).join('')}</select>
     <label>Size <input id="pSize" type="number" data-k="size" min="4" max="300" step="0.5" value="${s.size}"></label>
@@ -1560,7 +1571,8 @@ function props() {
   if (s?.sw) h += `<label>Thickness <input id="pSw" type="number" data-k="sw" min="0.5" max="40" step="0.5" value="${s.sw}"></label>`;
   if (k === 'shape') h += `<label><input id="pFilled" type="checkbox" data-fill ${s.fill ? 'checked' : ''}> Fill</label>${s.fill ? `<input id="pFill" type="color" data-k="fill" value="${s.fill}" aria-label="Fill colour">` : ''}`;
   if (o?.t === 'img') h += `<button data-do="swap">${icon('image')}Replace</button><button data-do="crop">${icon('crop')}Crop</button><button data-do="turn">${icon('turn')}Rotate</button>`;
-  if (o) h += `<button data-do="copy">${icon('copy')}Duplicate</button><button data-do="bin">${icon('bin')}Delete</button>`;
+  if (M) h += `<button data-do="clear">${icon('bin')}Delete paragraph</button><span>${finger.matches ? 'Select' : 'Drag over'} words to change only those.</span>`;
+  else if (o) h += `<button data-do="copy">${icon('copy')}Duplicate</button><button data-do="bin">${icon('bin')}Delete</button>`;
   else h += `<span>${finger.matches ? (HINT[t] || 'Drag on the page to draw it.').replace(/^Click/, 'Tap') : HINT[t] || 'Drag on the page to draw it. Hold Shift to keep it even.'}</span>`;
   if (o?.t === 'text' && o.old) h += '<span class="was">Before: <s></s></span>';
   if (crop) h = '<span>Drag the edges of the frame to choose the part to keep.</span><button data-do="cropOk" class="main">Crop</button><button data-do="cropNo">Cancel</button>';
@@ -1569,19 +1581,22 @@ function props() {
   if (P.querySelector('.was')) P.querySelector('.was s').textContent = o.old;
   if (k === 'text' && own && $('pFont')) $('pFont').options[0].textContent = `${FONTS[own].label} (this PDF)`;
 }
+function restyle(o, k, v) {    // change the font, size, bold, italic or colour of text
+  const F = FONTS[o.font], bold = !!(o.b || o.fat);
+  if (F && (k === 'b' || k === 'i')) {   // bold and italic are separate fonts in a PDF: use its own if it has all the letters
+    const want = {b: bold, i: o.i, [k]: v}, G = Object.keys(FONTS).find(g => FONTS[g]?.lib === F.lib && FONTS[g].base === F.base && FONTS[g].b === want.b && FONTS[g].i === want.i && (FONTS[g].full || !lacking({...o, font: g}).length));
+    const same = !G && (k === 'b' ? !F.b && F.i === !!o.i : false);   // it has no bold: the same letters, drawn thicker
+    o.font = G || (same ? o.font : F.fam);
+    o.b = want.b && !same; o.i = want.i; o.fat = want.b && same ? o.fat || .033 : 0;
+  } else { o[k] = v; if (k === 'b') o.fat = 0; }
+  if (k === 'font' && o.t === 'text') { o.b = FONTS[v] ? FONTS[v].b : bold; if (FONTS[v]) o.i = FONTS[v].i; o.fat = bold && !o.b ? o.fat || .033 : 0; }
+}
 function setProp(k, v, done) {
+  if (editing?.para) return stylePara(k, v, done);
   const [p, o] = selected();
   if (o) {
     const before = o.t === 'text' && o.cover ? baseline(o) * o.size : 0;
-    const F = FONTS[o.font];
-    const bold = !!(o.b || o.fat);
-    if (F && (k === 'b' || k === 'i')) {   // bold and italic are separate fonts in a PDF: use its own if it has all the letters
-      const want = {b: bold, i: o.i, [k]: v}, G = Object.keys(FONTS).find(g => FONTS[g]?.lib === F.lib && FONTS[g].base === F.base && FONTS[g].b === want.b && FONTS[g].i === want.i && (FONTS[g].full || !lacking({...o, font: g}).length));
-      const same = !G && (k === 'b' ? !F.b && F.i === !!o.i : false);   // it has no bold: the same letters, drawn thicker
-      o.font = G || (same ? o.font : F.fam);
-      o.b = want.b && !same; o.i = want.i; o.fat = want.b && same ? o.fat || .033 : 0;
-    } else { o[k] = v; if (k === 'b') o.fat = 0; }
-    if (k === 'font' && o.t === 'text') { o.b = FONTS[v] ? FONTS[v].b : bold; if (FONTS[v]) o.i = FONTS[v].i; o.fat = bold && !o.b ? o.fat || .033 : 0; }
+    restyle(o, k, v);
     if (before) {              // keep edited text on its original baseline
       const [dx, dy] = rot(0, before - baseline(o) * o.size, o.r);
       o.x += dx; o.y += dy;
@@ -1610,14 +1625,15 @@ $('props').addEventListener('change', e => {
 $('props').addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
-  stopEdit();
+  if (!editing?.para) stopEdit();   // in a paragraph the selected words are changed, and one goes on typing
   if (b.dataset.do === 'crop') startCrop();
   if (b.dataset.do === 'cropOk') endCrop(true);
   if (b.dataset.do === 'cropNo') endCrop(false);
-  if (b.dataset.flip) { const [, o] = selected(); const s = o || style.text; setProp(b.dataset.flip, b.dataset.flip === 'b' ? !(s.b || s.fat) : !s.i, true); props(); }
+  if (b.dataset.flip) { const [, o] = selected(); const s = editing?.para?.look || o || style.text; setProp(b.dataset.flip, b.dataset.flip === 'b' ? !(s.b || s.fat) : !s.i, true); props(); }
   if (b.dataset.do === 'swap') { $('fileImg').dataset.for = 'swap'; $('fileImg').click(); }
   if (b.dataset.do === 'turn') turnPic();
   if (b.dataset.do === 'bin') removeSel();
+  if (b.dataset.do === 'clear') clearPara();
   if (b.dataset.do === 'copy') { const [p, o] = selected(); addObj(p, copyOf(o)); }
 });
 
@@ -2384,7 +2400,7 @@ addEventListener('keydown', e => {
   }
   if (crop) return;
   if (o && (k === 'delete' || k === 'backspace')) { e.preventDefault(); return removeSel(); }
-  if (o && k === 'enter' && o.t === 'text') { e.preventDefault(); return startEdit(p, o); }
+  if (o && k === 'enter' && o.t === 'text') { e.preventDefault(); return openPara(p, o) || startEdit(p, o); }
   const step = {arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1]}[k];
   if (o && step) {
     e.preventDefault();

@@ -71,13 +71,14 @@ export async function launch({scale = 1, size = '1366,900', url = EDITOR, profil
         await t.send('Input.dispatchKeyEvent', {type: 'keyDown', ...e, ...(k === 'Enter' ? {text: '\r'} : k.length === 1 && !ctrl ? {text: k} : {})});
         await t.send('Input.dispatchKeyEvent', {type: 'keyUp', ...e}); await sleep(25);
       },
-      async line(text, page = 0) {   // click the line of the PDF that contains this text, and wait until it can be typed in
+      async line(text, page = 0, {caret} = {}) {   // click the line of the PDF that contains this text, and wait until it can be typed in; in a paragraph, that line is then selected in it, or with caret only the cursor is put there
         const n = await t.run((q, i) => V.get(S.pages[i].id).lines.findIndex(l => l.text.includes(q)), text, page);
         if (n < 0) throw Error('No such line: ' + text);
         await t.run((i, n) => document.querySelectorAll('#pages .sheet')[i].querySelector(`.line[data-n="${n}"]`).scrollIntoView({block: 'nearest'}), page, n);
         const b = await t.run((i, n) => { const b = document.querySelectorAll('#pages .sheet')[i].querySelector(`.line[data-n="${n}"]`).getBoundingClientRect(); return {cx: b.x + b.width / 2, cy: b.y + b.height / 2}; }, page, n);
         await t.click(b.cx, b.cy);
         await t.until(() => !!editing);
+        if (!caret) await t.run(n => { const M = editing.para, k = M ? M.rows.findIndex(r => r.runs.some(a => a.q.line === n)) : -1; if (k < 0) return; const r = M.rows[k], i = r.runs.findIndex(a => a.q.line === n); M.caret = [r.from + r.runs[i].from, i + 1 < r.runs.length ? r.from + r.runs[i + 1].from : r.to]; while (M.chars[M.caret[1] - 1].c === ' ') M.caret[1]--; putCaret(M); styleAtCaret(M); }, n);
         return n;
       },
       async look(clip) {       // a screenshot of part of the window: {dark, box, rows}; what is dark, where, and per row

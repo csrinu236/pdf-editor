@@ -39,7 +39,8 @@ test('edits come back after a reload, also ones still being typed', async () => 
   await b.until(() => V.get(S.pages[0].id)?.rules);
   const x = (await b.objs()).find(o => o.by).x;
   await b.click('#pages .o.text[data-id="' + await b.run(() => S.pages[0].objs.find(o => o.after?.length).id) + '"]');
-  await b.key('Enter'); await b.key('End'); await b.type(' MORE');
+  await b.until(() => editing?.para);
+  await b.run(() => { const M = editing.para, i = M.chars.map(c => c.c).join('').indexOf(' SENIOR') + 7; M.caret = [i, i]; putCaret(M); }); await b.type(' MORE');
   assert.ok((await b.objs()).find(o => o.by).x > x + 10);
   await b.run(() => finish()); await kept(b);
   assert.deepEqual(await count(b), [1, 1, 0], 'it is the same copy, not a second one');

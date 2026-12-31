@@ -141,71 +141,64 @@ function rowOf(paras, o) {     // the paragraph and row that a text object is in
   return null;
 }
 
-function rewrap(p, o, edited = [o]) {        // after an edit of o: divide the words over the lines again (edited: all the changed objects, if there are more). Returns by how many lines the paragraph is longer than it was in the PDF, or -1 if nothing was done
-  const v = V.get(p.id);
-  if (!v?.lines || !v.canvas || !v.rules || o.on || o.text.includes('\n') || !o.text.trim()) return -1;
-  const hit = rowOf(parasOf(v.lines, v.rules, p), o);
-  if (!hit) return -1;
-  const [para, from] = hit, at = (x, y) => rot(x, y, -para.r), spot = (s, t) => rot(s, t, para.r);
-  const base = q => { const [dx, dy] = rot(0, baseline(q) * q.size, q.r); return at(q.x + dx, q.y + dy); };   // an object's place on its line
-
-  // the rows as they are now; untouched pieces are looked at through the object that would replace them
+/* A paragraph as it is now: st.all are its rows {k, items, spare, s0, t}, st.words its words, each made of parts in one style, and st.first[k] the number of the
+   first word of row k. word.gap: how many spaces are in front of it; word.end: a new line was made after it by hand. Null if it can't be worked with. */
+function paraState(p, para) {
+  const v = V.get(p.id), at = (x, y) => rot(x, y, -para.r), base = q => { const [dx, dy] = rot(0, baseline(q) * q.size, q.r); return at(q.x + dx, q.y + dy); };   // an object's place on its line
+  // untouched pieces are looked at through the object that would replace them
   const objs = new Map(p.objs.filter(q => q.t === 'text' && q.line != null).map(q => [q.line, q])), all = [], astray = q => Math.abs(q.r - para.r) > 1;
-  if (para.fixed || para.rows[from]?.align) return -1;
   const row = k => all[k] ||= {k, items: [], spare: [], s0: (para.rows[k] || para.rows.at(-1)).s0, t: para.rows[k]?.t ?? para.rows.at(-1).t + (k - para.rows.length + 1) * para.lead};
+  let bad = false;
   para.rows.forEach((w, k) => {
     for (const n of w.n) {
       const q = objs.get(n) || textFor(p, n), [s, t] = base(q), [, t0] = at(v.lines[n].x, v.lines[n].y);
-      if (q.on) { all.bad = true; return; }
+      if (q.on) { bad = true; return; }
       if (q.text.trim() && (astray(q) || Math.abs(t - t0) > w.size * .4 || q.text.includes('\n'))) continue;   // moved somewhere else by hand
       row(k)[q.text.trim() ? 'items' : 'spare'].push({q, s, rise: t0 - w.t});
     }
     row(k);
   });
-  for (const q of p.objs) if (q.at?.[0] === para.id && q.text.trim()) { const [s, t] = base(q); if (!astray(q) && Math.abs(t - row(q.at[1]).t) < q.size * .6) row(q.at[1]).items.push({q, s, rise: t - row(q.at[1]).t}); }
-  if (all.bad || !all[from]?.items.some(i => i.q === o)) return -1;
+  for (const q of p.objs) if (q.at?.[0] === para.id && q.text.trim()) { const [s, t] = base(q), k = q.at[1], w = para.rows[k]?.t ?? para.rows.at(-1).t + (k - para.rows.length + 1) * para.lead; if (!astray(q) && Math.abs(t - w) < q.size * .6) row(k).items.push({q, s, rise: t - w}); }
+  if (bad) return null;
+  for (let k = 0; k < all.length; k++) row(k).items.sort((a, b) => a.s - b.s);   // lines that were left empty by hand have no items
 
-  // words, each made of parts in one style; first[k] is the number of the first word of row k
-  const words = [], first = [], wordsOf = items => {
+  const wordsOf = items => {
     const list = [];
     let open = null, end = 0;
-    for (const i of items.sort((a, b) => a.s - b.s)) {
+    for (const i of items) {
       if (open && (i.s - end > i.q.size * .12 || /^\s/.test(i.q.text))) open = null;
-      for (const [n, w] of i.q.text.split(/\s+/).entries()) {
-        if (n) open = null;
-        if (!w) continue;
-        if (!open) list.push(open = []);
+      let n = 0;
+      for (const [, gap, w] of i.q.text.matchAll(/(\s*)(\S+)/g)) {
+        if (n++) open = null;
+        if (!open) { list.push(open = []); open.gap = gap.length || 1; }
         const key = styleKey(i.q) + Math.round(i.rise * 10), last = open.at(-1);
         if (last?.key === key) last.text += w; else open.push({text: w, q: i.q, rise: i.rise, key});
       }
       if (/\s$/.test(i.q.text)) open = null;
       end = i.s + textWidth(i.q, i.q.text);
     }
+    if (list.length && items.at(-1).q.brk) list.at(-1).end = true;
     return list;
   };
-  for (const w of all) { first.push(words.length); words.push(...wordsOf(w.items)); }
+  const words = [], first = [], full = all.findLastIndex(w => w.items.length);
+  for (const w of all) { first.push(words.length); if (w.items.length) words.push(...wordsOf(w.items)); else if (w.k < full && words.at(-1)?.end) words.push(Object.assign([], {gap: 1, end: true})); }
   first.push(words.length);
-  const flat = list => JSON.stringify(list.map(w => w.map(a => [a.text, a.key])));
+  const fresh = () => para.rows.map(w => w.n.map(n => { const q = textFor(p, n); return {q, s: base(q)[0], rise: at(v.lines[n].x, v.lines[n].y)[1] - w.t}; }));
+  const st = {p, v, para, all, row, words, first, fresh, was: fresh().map(wordsOf), mine: q => q.at?.[0] === para.id || para.rows.some(w => w.n.includes(q.line))}, size = para.rows[0].size;
+  st.room = k => (para.just ? para.right : para.limit ?? para.right) - row(k).s0;
+  st.tight = Math.min(0, ...st.was.slice(0, para.just ? -1 : undefined).map((l, k) => l.length > 1 ? Math.max(-.12 * size, (para.rows[k].s1 - para.rows[k].s0 - natural(l)) / (l.length - 1)) : 0));   // how far this text squeezes its spaces
+  st.fits = (list, k) => natural(list) + st.tight * (list.length - 1) <= st.room(k) + .5;
+  return st;
+}
+const flat = list => JSON.stringify(list.map(w => [!!w.end, w.gap || 1, ...w.map(a => [a.text, a.key])]));
+const spaceWide = q => (FONTS[q.font] ? spaceWidth(q, FONTS[q.font]) : drawnWidth(q, ' ')) * q.size, partsWide = w => w.reduce((n, a) => n + textWidth({...a.q, ws: 0}, a.text), 0);
+const gapWide = (w, next) => w.length ? spaceWide(w.at(-1).q) * (next.gap || 1) : 0;
+const natural = list => list.reduce((n, w, i) => n + partsWide(w) + (i ? gapWide(list[i - 1], w) : 0), 0);   // how wide words are with normal spaces
 
-  // back to the original text: then show the original
-  const was = para.rows.map((w, k) => wordsOf(w.n.map(n => { const q = textFor(p, n); return {q, s: base(q)[0], rise: at(v.lines[n].x, v.lines[n].y)[1] - w.t}; })));
-  const mine = q => q.at?.[0] === para.id || para.rows.some(w => w.n.includes(q.line));
-  if (flat(was.flat()) === flat(words)) {
-    if (!p.objs.some(q => mine(q) && q.at) && p.objs.filter(mine).every(q => q.text === q.old)) return -1;
-    p.objs = p.objs.filter(q => !mine(q));
-    return 0;
-  }
-
-  const partsWide = w => w.reduce((n, a) => n + textWidth({...a.q, ws: 0}, a.text), 0), gapWide = w => spaceWide(w.at(-1).q), spaceWide = q => (FONTS[q.font] ? spaceWidth(q, FONTS[q.font]) : drawnWidth(q, ' ')) * q.size;
-  const natural = list => list.reduce((n, w, i) => n + partsWide(w) + (i ? gapWide(list[i - 1]) : 0), 0);
-  const size = para.rows[0].size, room = k => (para.just ? para.right : para.limit ?? para.right) - row(k).s0;
-  const tight = Math.min(0, ...was.slice(0, para.just ? -1 : undefined).map((l, k) => l.length > 1 ? Math.max(-.12 * size, (para.rows[k].s1 - para.rows[k].s0 - natural(l)) / (l.length - 1)) : 0));   // how far this text squeezes its spaces
-  const fits = (list, k) => natural(list) + tight * (list.length - 1) <= room(k) + .5;
-
-  const starts = [...first];
-  const last = all.length - 1, hot = all.filter(w => w.items.some(i => edited.includes(i.q))).map(w => w.k), end0 = Math.max(from, ...hot), still = new Set();
-  let k = Math.min(from, ...hot);
-  const top = k;
+/* Divide the words over the rows again, from row `from` on. hot: rows that were changed; pull: rows that may take words from the next one even if they are no shorter than they were. */
+function divide(st, words, first, hot, from, pull = []) {
+  const starts = [...first], last = first.length - 2, top = Math.min(from, ...hot), end0 = Math.max(from, ...hot), still = new Set(), stop = (a, b) => b > a && words[b - 1].end;
+  let k = top;
   for (; ; k++) {
     if (k > top && (k > last ? starts[k] >= words.length : starts[k] === first[k] && !hot.includes(k))) {   // this line stays as it is
       if (k > end0) break;
@@ -215,38 +208,70 @@ function rewrap(p, o, edited = [o]) {        // after an edit of o: divide the w
     }
     const a = starts[k], end = k > last ? words.length : Math.max(a, first[k + 1]);
     let b = a;
-    while (b < end && (b === a || fits(words.slice(a, b + 1), k))) b++;
-    if (b === end && k < last && natural(words.slice(a, b)) < natural(was[k] || []) - .5) while (b < words.length && fits(words.slice(a, b + 1), k)) b++;   // shorter than it was: take words from the next line
+    while (b < end && !stop(a, b) && (b === a || st.fits(words.slice(a, b + 1), k))) b++;
+    if (b === end && k < last && (pull.includes(k) || k >= st.was.length || natural(words.slice(a, b)) < natural(st.was[k]) - .5)) while (b < words.length && !stop(a, b) && (b === a || st.fits(words.slice(a, b + 1), k))) b++;   // shorter than it was: take words from the next line
     starts[k + 1] = b;
   }
-  const until = k;
-  if (until === top + 1 && !para.just && starts[until] === first[until]) return 0;      // it still fits: the line stays as typed
+  return {starts, top, until: k, still};
+}
+function arrange(st, k, list, final) {   // the words of row k as runs in one style: {text, q, rise, key, s, ws, from}; from: how many letters and spaces of the row are before it
+  const {para} = st, size = para.rows[0].size, spaces = list.length - 1, loose = !para.just && natural(list) + list.reduce((n, w, i) => n + (i && w.length && list[i - 1].length ? (list[i - 1].at(-1).q.ws || 0) * list[i - 1].at(-1).q.size : 0), 0) <= st.room(k);   // room for the spaces as they are in this PDF
+  const over = st.room(k) - natural(list), more = !spaces ? 0 : para.just && !final ? clamp(over / spaces, st.tight, size * 1.2) : Math.min(0, over / spaces), runs = [], ws = q => more / q.size + (loose ? clamp(q.ws || 0, -.15, .5) : 0);
+  let s = st.row(k).s0, from = 0;
+  list.forEach((parts, i) => {
+    const gap = ' '.repeat(i ? parts.gap || 1 : parts.lead || 0);
+    parts.forEach((a, j) => {
+      const last = runs.at(-1);
+      if (!j && i) from += gap.length;
+      if (last?.key === a.key) { last.text += (j ? '' : gap) + a.text; s = last.s + textWidth({...last.q, ws: last.ws}, last.text); }
+      else { if (!j && i && last) s += (spaceWide(last.q) + last.ws * last.q.size) * gap.length; const text = (i || j ? '' : gap) + a.text; runs.push({...a, text, s, ws: ws(a.q), from}); s += textWidth({...a.q, ws: ws(a.q)}, text); }
+      from += a.text.length + (i || j ? 0 : gap.length);
+    });
+  });
+  return runs;
+}
+function fillRow(st, k, runs, spare, by, end) {   // put runs on the page, in objects that this row has already (spare) or in new ones; returns the objects
+  const {p, para, v} = st, w = st.row(k);
+  const made = runs.map(a => {
+    let i = spare.findIndex(q => styleKey(q) === styleKey(a.q)), q;
+    if (i < 0) i = spare.findIndex(q => q.line != null && runs.length === 1);   // one with another style now: it still stands for its line
+    if (i >= 0) { q = spare.splice(i, 1)[0]; for (const d of LOOK) if (a.q[d] === undefined) delete q[d]; else q[d] = a.q[d]; }
+    else { q = JSON.parse(JSON.stringify(a.q)); for (const d of ['cover', 'was', 'line', 'pic', 'cap', 'on', 'old', 'align', 'before', 'after', 'shift', 'len', 'by', 'brk']) delete q[d]; Object.assign(q, {id: uid(), at: [para.id, k]}); }
+    if (!p.objs.includes(q)) { if (by && q.id !== by) q.by = by; p.objs.push(q); }
+    const [x, y] = rot(a.s, w.t + a.rise, para.r), [dx, dy] = rot(0, baseline(q) * q.size, para.r);
+    Object.assign(q, {text: a.text, x: x - dx, y: y - dy, r: q.line != null ? v.lines[q.line].r : para.r});
+    q.ws = a.ws; delete q.brk;
+    return q;
+  });
+  if (end && made.length) made.at(-1).brk = true;
+  for (const q of spare) if (q.cover) { q.text = ''; delete q.brk; if (!p.objs.includes(q)) p.objs.push(by && q.id !== by ? Object.assign(q, {by}) : q); } else if (p.objs.includes(q)) p.objs.splice(p.objs.indexOf(q), 1);
+  made.forEach((q, i) => { q.len = textWidth(q, q.text); q.shift = 0; q.after = made.slice(i + 1).map(q => q.line ?? q.id); });
+  return made;
+}
+const LOOK = ['font', 'own', 'size', 'b', 'i', 'fat', 'color', 'cs'];
 
-  for (k = top; k < until; k++) {
+function rewrap(p, o, edited = [o]) {        // after an edit of o: divide the words over the lines again (edited: all the changed objects, if there are more). Returns by how many lines the paragraph is longer than it was in the PDF, or -1 if nothing was done
+  const v = V.get(p.id);
+  if (!v?.lines || !v.canvas || !v.rules || o.on || o.text.includes('\n') || !o.text.trim()) return -1;
+  const hit = rowOf(parasOf(v.lines, v.rules, p), o);
+  if (!hit) return -1;
+  const [para, from] = hit;
+  if (para.fixed || para.rows[from]?.align) return -1;
+  const st = paraState(p, para);
+  if (!st || !st.all[from]?.items.some(i => i.q === o)) return -1;
+  const {all, words, first, was, mine} = st;
+
+  if (flat(was.flat()) === flat(words)) {    // back to the original text: then show the original
+    if (!p.objs.some(q => mine(q) && q.at) && p.objs.filter(mine).every(q => q.text === q.old)) return -1;
+    p.objs = p.objs.filter(q => !mine(q));
+    return 0;
+  }
+  const hot = all.filter(w => w.items.some(i => edited.includes(i.q))).map(w => w.k), {starts, top, until, still} = divide(st, words, first, hot, from);
+  if (until === top + 1 && !para.just && starts[until] === first[until]) return 0;      // it still fits: the line stays as typed
+  for (let k = top; k < until; k++) {
     if (still.has(k)) continue;
-    const w = row(k), list = words.slice(starts[k], starts[k + 1]), final = starts[k + 1] >= words.length, spaces = list.length - 1, spare = [...w.items.map(i => i.q), ...w.spare.map(i => i.q)];
-    const over = room(k) - natural(list), more = !spaces ? 0 : para.just && !final ? clamp(over / spaces, tight, size * 1.2) : Math.min(0, over / spaces);
-    const runs = [];
-    let s = w.s0;
-    list.forEach((parts, i) => {
-      parts.forEach((a, j) => {
-        const last = runs.at(-1);
-        if (last?.key === a.key) { last.text += (j ? '' : ' ') + a.text; s = last.s + textWidth({...a.q, ws: more / a.q.size}, last.text); }
-        else { if (!j && i) s += spaceWide(last.q) + more; runs.push({...a, s}); s += textWidth({...a.q, ws: more / a.q.size}, a.text); }
-      });
-    });
-    const made = runs.map(a => {
-      let i = spare.findIndex(q => styleKey(q) === styleKey(a.q)), q;
-      if (i >= 0) q = spare.splice(i, 1)[0];
-      else { q = JSON.parse(JSON.stringify(a.q)); for (const d of ['cover', 'was', 'line', 'pic', 'cap', 'on', 'old', 'align', 'before', 'after', 'shift', 'len']) delete q[d]; Object.assign(q, {id: uid(), at: [para.id, k]}); }
-      if (!p.objs.includes(q)) { if (q !== o) q.by = o.id; p.objs.push(q); }
-      const [x, y] = spot(a.s, w.t + a.rise), [dx, dy] = rot(0, baseline(q) * q.size, para.r);
-      Object.assign(q, {text: a.text, x: x - dx, y: y - dy, r: q.line != null ? v.lines[q.line].r : para.r});
-      q.ws = more / q.size;
-      return q;
-    });
-    for (const q of spare) if (q.cover) { q.text = ''; if (!p.objs.includes(q)) p.objs.push(Object.assign(q, {by: o.id})); } else p.objs.splice(p.objs.indexOf(q), 1);
-    made.forEach((q, i) => { q.len = textWidth(q, q.text); q.shift = 0; q.after = made.slice(i + 1).map(q => q.line ?? q.id); });
+    const w = st.row(k), list = words.slice(starts[k], starts[k + 1]), final = starts[k + 1] >= words.length || !!list.at(-1)?.end;
+    fillRow(st, k, arrange(st, k, list, final), [...w.items.map(i => i.q), ...w.spare.map(i => i.q)], o.id, list.at(-1)?.end);
   }
   return Math.max(0, until - para.rows.length);
 }

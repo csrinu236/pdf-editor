@@ -12,7 +12,8 @@ function zoomTo(n, x, y) {     // zoom around a point of the window: what is the
     const v = V.get(p.id);
     v.k = z;
     sizeSheet(p, v.sheet, z);
-    if (editing?.p === p) { editing.e.style.transform = seat(editing.o); redrawAround(p, editing.o, editing.e); } else drawObjs(p);
+    if (editing?.p === p && editing.para) drawPara(editing.para);
+    else if (editing?.p === p) { editing.e.style.transform = seat(editing.o); redrawAround(p, editing.o, editing.e); } else drawObjs(p);
     if (v.near) paint(v);
   }
   bar();
@@ -62,15 +63,16 @@ function nearLine(sheet, x, y) {   // a finger covers more than a line of small 
   }
   return best;
 }
+const placeNow = () => editing.para ? caretBox(editing.para) : editing.e.getBoundingClientRect();   // where one types
 function legible() {           // zoom in on the text that is being typed, if it is too small to read
   if (!editing || !finger.matches) return;
-  const {e, o} = editing, b = e.getBoundingClientRect();
+  const {o} = editing, b = placeNow();
   if (o.size * z < 14) zoomTo(17 / o.size, b.left, b.top + b.height / 2);
   inSight();
 }
 function inSight() {           // keep it above the keyboard, and its beginning on the screen
   if (!editing) return;
-  const b = editing.e.getBoundingClientRect(), w = view.getBoundingClientRect();
+  const b = placeNow(), w = view.getBoundingClientRect();
   if (b.top < w.top + 8 || b.bottom > w.bottom - 8) view.scrollTop += b.top - w.top - Math.max(8, (w.height - b.height) / 3);
   if (b.left < w.left || (b.left > w.right - 60)) view.scrollLeft += b.left - w.left - 16;
 }

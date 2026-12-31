@@ -70,12 +70,14 @@ test("edits use the PDF's own font, size and width", async () => {
 
 test('the rest of a line makes room, and goes back', async () => {
   await b.open('deed');
+  const at = () => b.run(() => { const o = S.pages[0].objs.find(o => o.text.startsWith(', son of')); return [o.x, S.pages[0].objs.filter(o => o.text !== o.old && !o.by).length]; });
   await b.line('Sri JOHN');
+  const [x] = await at();
   await b.type('Sri JOHN EXAMPLE SENIOR');
-  let o = await b.objs();
-  assert.equal(o.length, 2);
-  assert.ok(o[1].by && o[1].text.startsWith(', son of') && o[0].shift > 20);
-  await b.key('a', {ctrl: true}); await b.type('Sri JOHN EXAMPLE'); await b.key('Escape'); await b.key('Escape');
+  const [far, n] = await at(); assert.ok(far > x + 20, `${x} -> ${far}`); assert.equal(n, 1, 'this is one change');
+  await b.key('Escape'); await b.key('Escape');
+  await b.run(() => { const p = S.pages[0]; openPara(p, p.objs[0]); const M = editing.para; M.caret = [0, 'Sri JOHN EXAMPLE SENIOR'.length]; putCaret(M); });
+  await b.type('Sri JOHN EXAMPLE'); await b.key('Escape'); await b.key('Escape');
   assert.deepEqual(await b.objs(), []);
   quiet();
 });
