@@ -6,7 +6,6 @@
    its own top-left corner, and r, its clockwise rotation in degrees around that anchor. */
 
 const {PDFDocument, StandardFonts, PDFRef, PDFDict, PDFArray, PDFStream, PDFPageLeaf, PDFName, BlendMode} = PDFLib;
-pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
 
 const $ = id => document.getElementById(id);
 const view = $('view'), pagesEl = $('pages'), thumbsEl = $('thumbs');
@@ -36,9 +35,9 @@ async function unpack(file, name) {
   return Uint8Array.from(atob(packed[name]), c => c.charCodeAt(0));
 }
 const drawing = {              // options for every PDF that pdf.js opens
-  isEvalSupported: false,      // closes a known hole in this pdf.js version (CVE-2024-4367)
+  isEvalSupported: false,      // a PDF never gets to run code of its own
   StandardFontDataFactory: class { fetch({filename}) { return unpack('symbols', filename); } },   // Symbol and ZapfDingbats, when a PDF doesn't bring them
-  CMapReaderFactory: class { async fetch({name}) { return {cMapData: await unpack('cmaps', name), compressionType: 1}; } }   // Chinese, Japanese and Korean text
+  CMapReaderFactory: class { async fetch({name}) { return {cMapData: await unpack('cmaps', name), isCompressed: true}; } }   // Chinese, Japanese and Korean text
 };
 
 /* ---------- state ---------- */
