@@ -37,6 +37,7 @@
     <button id="zfit" title="Fit to width"></button>
     <button id="zin" aria-label="Zoom in" title="Zoom in"></button>
     <span class="gap"></span>
+    <button id="findBtn" aria-pressed="false" title="Find and replace (Ctrl+F)">Find</button>
     <button id="cmp" aria-pressed="false" title="Show the original, with your changes marked">Compare</button>
     <button id="reopen">Open another</button>
     <button id="save" class="main">Download</button>
@@ -52,6 +53,16 @@
       </div>
     </aside>
     <div id="view" tabindex="-1"><div id="pages"></div></div>
+    <section id="find" aria-label="Find and replace" hidden>
+      <div class="row"><strong>Find and replace</strong><span class="grow"></span><button id="findClose" aria-label="Close" title="Close (Esc)"></button></div>
+      <input id="findText" placeholder="Find" aria-label="Find" autocomplete="off">
+      <input id="findNew" placeholder="Replace with" aria-label="Replace with" autocomplete="off">
+      <div class="row"><label><input type="checkbox" id="findCase"> Match case</label><label><input type="checkbox" id="findWord"> Whole words</label></div>
+      <div class="row"><span id="findInfo" role="status"></span><span class="grow"></span>
+        <button id="findPrev" aria-label="Previous match" title="Previous (Shift+Enter)"></button><button id="findNext" aria-label="Next match" title="Next (Enter)"></button></div>
+      <ul id="findList"></ul>
+      <div class="row"><input type="checkbox" id="findTick" aria-label="Tick all matches"><button id="findOne" title="Replace the match you are at, and go to the next one">Replace this</button><button id="findGo" class="main"></button></div>
+    </section>
   </main>
 </div>
 
@@ -104,5 +115,6 @@
 <script src="lib/pdf-lib.min.js"></script>
 <script src="wrap.js"></script>
 <script src="app.js"></script>
+<script src="find.js"></script>
 </body>
 </html>

@@ -130,7 +130,7 @@ function rowOf(paras, o) {     // the paragraph and row that a text object is in
   return null;
 }
 
-function rewrap(p, o) {        // after an edit of o: divide the words over the lines again. Returns by how many lines the paragraph is longer than it was in the PDF, or -1 if nothing was done
+function rewrap(p, o, edited = [o]) {        // after an edit of o: divide the words over the lines again (edited: all the changed objects, if there are more). Returns by how many lines the paragraph is longer than it was in the PDF, or -1 if nothing was done
   const v = V.get(p.id);
   if (!v?.lines || !v.canvas || !v.rules || o.on || o.text.includes('\n') || !o.text.trim()) return -1;
   const hit = rowOf(parasOf(v.lines, v.rules, p), o);
@@ -192,9 +192,16 @@ function rewrap(p, o) {        // after an edit of o: divide the words over the 
   const fits = (list, k) => natural(list) + tight * (list.length - 1) <= room(k) + .5;
 
   const starts = [...first];
-  let k = from, last = all.length - 1;
+  const last = all.length - 1, hot = all.filter(w => w.items.some(i => edited.includes(i.q))).map(w => w.k), end0 = Math.max(from, ...hot), still = new Set();
+  let k = Math.min(from, ...hot);
+  const top = k;
   for (; ; k++) {
-    if (k > from && (k > last ? starts[k] >= words.length : starts[k] === first[k])) break;   // the rest stays as it is
+    if (k > top && (k > last ? starts[k] >= words.length : starts[k] === first[k] && !hot.includes(k))) {   // this line stays as it is
+      if (k > end0) break;
+      still.add(k);
+      starts[k + 1] = first[k + 1];
+      continue;
+    }
     const a = starts[k], end = k > last ? words.length : Math.max(a, first[k + 1]);
     let b = a;
     while (b < end && (b === a || fits(words.slice(a, b + 1), k))) b++;
@@ -202,9 +209,10 @@ function rewrap(p, o) {        // after an edit of o: divide the words over the 
     starts[k + 1] = b;
   }
   const until = k;
-  if (until === from + 1 && !para.just && starts[until] === first[until]) return 0;      // it still fits: the line stays as typed
+  if (until === top + 1 && !para.just && starts[until] === first[until]) return 0;      // it still fits: the line stays as typed
 
-  for (k = from; k < until; k++) {
+  for (k = top; k < until; k++) {
+    if (still.has(k)) continue;
     const w = row(k), list = words.slice(starts[k], starts[k + 1]), final = starts[k + 1] >= words.length, spaces = list.length - 1, spare = [...w.items.map(i => i.q), ...w.spare.map(i => i.q)];
     const over = room(k) - natural(list), more = !spaces ? 0 : para.just && !final ? clamp(over / spaces, tight, size * 1.2) : Math.min(0, over / spaces);
     const runs = [];

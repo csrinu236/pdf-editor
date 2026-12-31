@@ -109,6 +109,7 @@ function commit() {
   hi = hist.length - 1;
   S.pages.forEach(drawThumb);
   bar();
+  refind();
 }
 function travel(step) {
   finish();
@@ -117,6 +118,7 @@ function travel(step) {
   S.pages = JSON.parse(hist[hi]);
   sel = null;
   layout();
+  refind();
 }
 
 /* ---------- a copy of the work in this browser ----------
@@ -250,7 +252,7 @@ async function openWork(id) {
 async function reattach() {    // load the fonts that restored text uses, and check that each edit still belongs to its line
   for (const p of S.pages) {
     if (p.src < 0 || !p.objs.length) continue;
-    const lines = await findLines(await docs[p.src].pdf.getPage(p.idx + 1), docs[p.src].lib);
+    const lines = await linesFor(p);
     for (const o of p.objs) if (o.line != null && lines[o.line]?.text !== o.old) {   // the lines are numbered differently now
       const c = o.cover.parts[0], near = L => Math.hypot(L.x - c.x, L.y - c.y - L.size);
       const n = lines.map((L, n) => [near(L), n]).filter(([d, n]) => lines[n].text === o.old && d < lines[n].size * 2).sort((a, b) => a[0] - b[0])[0]?.[1];
@@ -333,6 +335,7 @@ function begin() {
   cur = S.pages[0].id;
   $('fname').textContent = docs[0].name;
   newWork();
+  $('find').hidden = true;
   setTool('edit');
   fit();
   commit();
@@ -355,7 +358,7 @@ function sizeSheet(p, sheet, k) {
 function newSheet() {
   const sheet = document.createElement('div');
   sheet.className = 'sheet';
-  sheet.innerHTML = '<div class="base"><div class="ink"></div><div class="lines"></div><div class="objs"></div></div>';
+  sheet.innerHTML = '<div class="base"><div class="ink"></div><div class="lines"></div><div class="objs"></div><div class="hits"></div></div>';
   return sheet;
 }
 
@@ -363,13 +366,24 @@ const near = new IntersectionObserver(es => es.forEach(e => {
   const v = V.get(e.target.dataset.id);
   if (!v) return;
   v.near = e.isIntersecting;
-  if (v.near) paint(v); else { v.task?.cancel(); v.scale = 0; v.ink.replaceChildren(); }
+  if (v.near) paint(v); else { v.task?.cancel(); rest(v); }
 }), {root: view, rootMargin: '900px'});
 const nearT = new IntersectionObserver(es => es.forEach(e => {
   const v = T.get(e.target.dataset.id);
   if (v && e.isIntersecting && !v.scale) paint(v);
 }), {root: thumbsEl, rootMargin: '400px'});
 
+function rest(v) {             // free the memory of a page that is far away
+  v.scale = 0;
+  v.ink.replaceChildren();
+  if (editing?.p.id !== v.id && !page(v.id)?.objs.some(o => o.id === sel)) v.canvas = null;
+}
+async function prepare(p) {    // get a page ready for changes, also when it is not on screen; returns what frees it again, if it is far away
+  const v = V.get(p.id);
+  if (p.src < 0) return null;
+  while (!v.canvas || !v.lines || !v.pics || !v.rules) { if (v.scale) await new Promise(r => setTimeout(r, 25)); else await paint(v); }
+  return v.near ? null : () => { if (!v.near) rest(v); };
+}
 async function paint(v) {
   const p = page(v.id);
   if (!p) return;
@@ -392,7 +406,7 @@ async function paint(v) {
   v.ink.replaceChildren(c);
   v.canvas = c;
   if (v.main && !v.lines) {
-    v.lines = await findLines(pg, docs[p.src].lib); drawLines(p);
+    v.lines = await linesFor(p); drawLines(p);
     ({rules: v.rules, pics: v.pics} = await marksOf(pg));
     if (v.pics.length) drawLines(p);
   }
@@ -418,7 +432,7 @@ function layout() {            // match the DOM to S.pages
         }
         root.dataset.id = sheet.dataset.id = p.id;
         v = {id: p.id, main, root, sheet, watch: root, base: sheet.firstElementChild};
-        [v.ink, v.linesEl, v.objsEl] = v.base.children;
+        [v.ink, v.linesEl, v.objsEl, v.hitsEl] = v.base.children;
         map.set(p.id, v);
         host.append(root);
         obs.observe(root);
@@ -545,6 +559,7 @@ async function loadOwn(pg, lib, name, fam, b, i) {
 
 /* ---------- existing text ---------- */
 
+const linesFor = async p => p.src < 0 ? [] : findLines(await docs[p.src].pdf.getPage(p.idx + 1), docs[p.src].lib);
 const lineCache = new Map();
 async function findLines(pg, lib) {
   if (lineCache.has(pg)) return lineCache.get(pg);
@@ -1523,7 +1538,8 @@ function setZoom(n) {
   layout();
   view.scrollTop = at * view.scrollHeight - view.clientHeight / 2;
 }
-const fit = () => setZoom(Math.min(2, (view.clientWidth - 36) / Math.max(...S.pages.map(p => turned(p)[0]))));
+const fitting = () => Math.min(2, (view.clientWidth - 36) / Math.max(...S.pages.map(p => turned(p)[0])));   // the zoom at which the widest page fits
+const fit = () => setZoom(fitting());
 function setCur(id) {
   if (cur === id) return;
   cur = id;
@@ -1900,7 +1916,7 @@ function rewrite(doc, node, start, shows, photos) {   // takes them out of a pag
 }
 
 async function cleanOut(doc, node, p) {   // returns the ids of the objects whose original is really gone, and what saves it
-  const pg = await docs[p.src].pdf.getPage(p.idx + 1), start = pg.getViewport({scale: 1}).transform, lines = await findLines(pg, docs[p.src].lib), {pics} = await marksOf(pg);
+  const pg = await docs[p.src].pdf.getPage(p.idx + 1), start = pg.getViewport({scale: 1}).transform, lines = await linesFor(p), {pics} = await marksOf(pg);
   const olds = p.objs.filter(o => o.cover && o.line != null).map(o => lines[o.line]), whites = p.objs.filter(o => o.t === 'white'), photos = p.objs.filter(o => o.cover && o.pic != null);
   const shows = lettersOf(await pg.getOperatorList(), start, name => { try { return pg.commonObjs.get(name); } catch { return null; } }, (font, at, mid) =>
     olds.some(L => { const [x, y] = rot(at[0] - L.x, at[1] - L.y, -L.r); return font === L.fontName && Math.abs(y) < L.size * .2 && x > -L.size * .1 && x < L.w - L.size * .01; })
@@ -2141,6 +2157,7 @@ $('openBtn').onclick = () => pick(true);
 $('blankBtn').onclick = openBlank;
 $('reopen').onclick = async () => { finish(); await backupNow(); if (!unsafe() || confirm('Open another PDF? Changes you have not downloaded will be lost.')) pick(true); };
 $('undo').innerHTML = icon('undo'); $('redo').innerHTML = icon('redo'); $('zout').innerHTML = icon('minus'); $('zin').innerHTML = icon('plus'); $('pagesBtn').innerHTML = icon('pages');
+$('findPrev').innerHTML = icon('up'); $('findNext').innerHTML = icon('down'); $('findClose').innerHTML = icon('cross');
 $('undo').onclick = () => travel(-1);
 $('redo').onclick = () => travel(1);
 $('zin').onclick = () => setZoom(z * 1.2);
@@ -2159,6 +2176,7 @@ addEventListener('keydown', e => {
   if ($('app').hidden || document.querySelector('dialog[open]')) return;
   const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey, typing = e.target.isContentEditable || (/INPUT|SELECT/.test(e.target.tagName) && e.target.type !== 'checkbox');
   if (mod && k === 's') { e.preventDefault(); return openSave(); }
+  if (mod && (k === 'f' || k === 'h')) { e.preventDefault(); return openFind(); }
   if (crop && (k === 'escape' || k === 'enter')) { e.preventDefault(); return endCrop(k === 'enter'); }
   if (k === 'escape') { comparing() ? compare(false) : editing ? stopEdit() : (finish(), setTool('edit')); return; }
   if (typing) return;
