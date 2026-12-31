@@ -2175,7 +2175,7 @@ function pagesFrom(text) {     // '1-3, 5' as page indexes; null if it can't be 
 let left = [], autoName = '';  // the pages on which something hidden can't be taken out by itself
 function saveOptions() {       // keep the download window in step with the chosen pages
   const chosen = pagesFrom($('savePages').value), hidden = left.filter(n => chosen?.includes(n)), some = chosen && chosen.length < S.pages.length, same = $('saveName').value === autoName, jpg = $('saveKind').value === 'jpg';
-  $('dpiRow').hidden = !jpg;
+  $('dpiRow').hidden = !jpg; $('sizeRow').hidden = jpg;
   $('passRow').hidden = $('passNote').hidden = jpg;
   $('passNote').hidden ||= !(docs.some(d => d.pass || d.held));
   $('saveOk').disabled = !chosen;
@@ -2219,11 +2219,17 @@ async function save() {
   await new Promise(r => setTimeout(r, 30));
   try {
     const jpg = $('saveKind').value === 'jpg', pass = jpg ? '' : $('savePass').value, name = $('saveName').value.trim().replace(/[\\/:*?"<>|]/g, '-') || 'edited', pages = chosen.map(n => S.pages[n]);
-    const sealed = bytes => pass ? lockUp(bytes, pass) : bytes;
-    const file = jpg ? await pagesAsJpg(pages, +$('saveDpi').value, name, n => { if (pages.length > 1) b.textContent = `Page ${n} of ${pages.length}…`; })
-      : {name: name + '.pdf', blob: new Blob([await sealed(await build(!$('flatRow').hidden && $('flat').checked, pages))], {type: 'application/pdf'})};
+    const size = SIZES[$('saveSize').value], page = (n, all) => { if (all > 1) b.textContent = `Page ${n} of ${all}…`; };
+    let note = '';
+    const pdf = async bytes => {
+      if (size) { const was = bytes.length; bytes = await shrink(bytes, size, page); note = bytes.length < was * .97 ? `${sizeText(bytes.length)} instead of ${sizeText(was)}` : 'This PDF is already as small as it gets'; }
+      return pass ? lockUp(bytes, pass) : bytes;
+    };
+    const file = jpg ? await pagesAsJpg(pages, +$('saveDpi').value, name, n => page(n, pages.length))
+      : {name: name + '.pdf', blob: new Blob([await pdf(await build(!$('flatRow').hidden && $('flat').checked, pages))], {type: 'application/pdf'})};
     if (!jpg) docs[0].lockWith = pass;
     offer(file);
+    if (note) toast(note);
     if (!jpg && chosen.length === S.pages.length) { savedState = hist[hi]; backup(); }   // a part of the pages is not the finished work
     $('saveDlg').close();
   } catch (e) {
