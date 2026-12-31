@@ -14,6 +14,7 @@
     <p>Drop a file here, or choose one. Change its text and photos, fill in forms, or read the text of scans, also in Telugu and Hindi. It opens in this browser tab and is never uploaded. Your changes are backed up in this browser as you work.</p>
     <div class="row">
       <button id="openBtn" class="main">Choose PDF</button>
+      <button id="photosBtn">Photos to PDF</button>
       <button id="blankBtn">Start with a blank page</button>
     </div>
     <div id="recent" hidden>
@@ -50,6 +51,7 @@
       <div id="asideFoot">
         <button id="reopen2">Open another PDF</button>
         <button id="addPdf">Add a PDF</button>
+        <button id="addPhotos">Add photos</button>
         <button id="addBlank">Add blank page</button>
       </div>
     </aside>
@@ -123,6 +125,21 @@
     <div class="row end"><span class="grow"></span><button id="passCancel" type="button">Cancel</button><button class="main" value="ok">Open</button></div>
   </form>
 </dialog>
+<dialog id="photoDlg" aria-label="Photos to pages">
+  <h2>Photos to pages</h2>
+  <div id="shots"></div>
+  <div id="shotWrap"><div id="shotBox"><canvas id="shotPic"></canvas><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polygon id="shotNet"/></svg></div><canvas id="loupe" width="120" height="120" hidden></canvas></div>
+  <small id="shotHint"></small>
+  <div class="row" id="shotTools">
+    <label>Look <select id="shotLook"><option value="paper">Clean paper</option><option value="bw">Black and white</option><option value="as">As in the photo</option></select></label>
+    <button id="shotAll">Use for all</button>
+    <button id="shotSee" aria-pressed="false">Show result</button>
+    <button id="shotTurn">Turn</button>
+    <button id="shotWhole">Whole photo</button>
+    <button id="shotOut">Remove</button>
+  </div>
+  <div class="row end"><button id="photoAdd">Add more photos</button><span class="grow"></span><button id="photoCancel">Cancel</button><button id="photoOk" class="main"></button></div>
+</dialog>
 <dialog id="readDlg" aria-label="Read the text of scanned pages">
   <h2>Read the text of scanned pages</h2>
   <p>The words in the picture become text that you can change, find and copy. This happens on your computer: nothing is uploaded.</p>
@@ -135,6 +152,7 @@
 </dialog>
 
 <input type="file" id="filePdf" accept="application/pdf,.pdf" multiple hidden>
+<input type="file" id="filePhotos" accept="image/*" multiple hidden>
 <input type="file" id="fileImg" accept="image/*" hidden>
 <div id="toast" role="status" aria-live="polite"></div>
 
@@ -151,6 +169,7 @@
 <script src="jpg.js"></script>
 <script src="forms.js"></script>
 <script src="read.js"></script>
+<script src="photos.js"></script>
 <script src="phone.js"></script>
 </body>
 </html>

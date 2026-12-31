@@ -95,6 +95,7 @@ test('npm run phone: hands out the editor and nothing else, and it opens without
     assert.equal(await fetch(at, {method: 'POST', body: 'x'}).then(r => r.status), 404);
     await b.go(at);
     await b.until(async () => (await caches.keys()).length && !!(await (await caches.open('pdf-editor')).match('phone.js')) && !!navigator.serviceWorker.controller);
+    assert.deepEqual(await b.run(async () => { const c = await caches.open('pdf-editor'), out = []; for (const e of document.querySelectorAll('script[src], link[rel=stylesheet]')) if (!await c.match(e.src || e.href)) out.push(e.src || e.href); return out; }), [], 'every script is kept');
     s.kill(); await sleep(200);
     await b.go(at); await b.open('deed');
     assert.ok((await b.result())[0].letters.includes('DEEDOFEXAMPLE'));

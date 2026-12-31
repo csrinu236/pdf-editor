@@ -146,6 +146,21 @@ dialog label.col{flex-direction:column;align-items:stretch;gap:4px}
 #sigOld{display:flex;gap:8px;overflow-x:auto;padding:10px 0 0}
 #sigOld button{height:52px;background:#fff;border-color:var(--line);flex:none}
 #sigOld img{max-height:40px;max-width:120px}
+#photoDlg{width:min(760px,calc(100vw - 24px))}
+#shots{display:flex;gap:6px;overflow-x:auto;margin-bottom:10px;padding:2px}
+#shots button{padding:4px;height:74px;min-width:52px;justify-content:center;flex:none;border:2px solid transparent}
+#shots button[aria-pressed=true]{border-color:var(--sel)}
+#shotWrap{position:relative;background:var(--bg);border-radius:6px;padding:14px;display:grid;place-items:center;touch-action:pan-y}
+#shotBox{position:relative;width:min(100%,calc(52vh*var(--shape)));aspect-ratio:var(--shape)}
+#shotPic{display:block;width:100%;height:100%}
+#shotBox svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+#shotNet{fill:#1668e31f;stroke:var(--sel);stroke-width:2;vector-effect:non-scaling-stroke}
+.knob{position:absolute;width:44px;height:44px;min-height:0;margin:-22px;padding:0;border:0;touch-action:none;cursor:grab;background:none!important}
+.knob::after{content:"";position:absolute;inset:12px;border-radius:50%;background:#fff;border:3px solid var(--sel);box-shadow:0 1px 4px #0006}
+.seeing svg,.seeing .knob{display:none}
+#loupe{position:absolute;top:8px;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 8px #0007;pointer-events:none}
+#shotTools{margin-top:10px;gap:4px}#shotTools button{border-color:var(--line)}#shotTools select{height:36px}
+#shotTools button[aria-pressed=true]{background:var(--ink);color:var(--bar)}
 .end{margin-top:18px}
 #flatRow{align-items:flex-start;margin-top:16px}
 small{display:block;color:var(--dim);font-size:13.5px;margin-top:3px}

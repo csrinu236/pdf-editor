@@ -2317,7 +2317,8 @@ addEventListener('drop', async e => {
   const files = [...e.dataTransfer.files], pdfs = files.filter(f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name)), open = !$('app').hidden;
   if (pdfs.length) await openFiles(pdfs, !open);
   else if (open && files.some(f => f.type.startsWith('image/'))) placeImage(files.find(f => f.type.startsWith('image/')));
-  else toast(open ? 'Drop a PDF to add its pages, or a picture to place it' : 'Drop a PDF file here');
+  else if (files.some(f => f.type.startsWith('image/'))) openPhotos(files.filter(f => f.type.startsWith('image/')), true);
+  else toast(open ? 'Drop a PDF to add its pages, or a picture to place it' : 'Drop a PDF or photos here');
 });
 addEventListener('beforeunload', e => { if (unsafe()) { backupNow(); e.preventDefault(); } });   // only while the latest change is not backed up
 addEventListener('visibilitychange', () => { if (document.hidden) backupNow(); });
