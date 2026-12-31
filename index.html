@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PDF editor</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<section id="start">
+  <div id="drop">
+    <h1>Edit a PDF</h1>
+    <p>Drop a file here, or choose one. It opens in this browser tab and is never uploaded.</p>
+    <div class="row">
+      <button id="openBtn" class="main">Choose PDF</button>
+      <button id="blankBtn">Start with a blank page</button>
+    </div>
+  </div>
+</section>
+
+<div id="app" hidden>
+  <header>
+    <button id="pagesBtn" aria-label="Show or hide pages" title="Show or hide pages"></button>
+    <strong id="fname"></strong>
+    <span class="grow"></span>
+    <button id="undo" aria-label="Undo" title="Undo (Ctrl+Z)"></button>
+    <button id="redo" aria-label="Redo" title="Redo (Ctrl+Shift+Z)"></button>
+    <span class="gap"></span>
+    <button id="zout" aria-label="Zoom out" title="Zoom out"></button>
+    <button id="zfit" title="Fit to width"></button>
+    <button id="zin" aria-label="Zoom in" title="Zoom in"></button>
+    <span class="gap"></span>
+    <button id="cmp" aria-pressed="false" title="Show the original, with your changes marked">Compare</button>
+    <button id="reopen">Open another</button>
+    <button id="save" class="main">Download</button>
+  </header>
+  <nav id="tools" aria-label="Tools"></nav>
+  <div id="props" role="toolbar" aria-label="Options"></div>
+  <main>
+    <aside>
+      <div id="thumbs"></div>
+      <div id="asideFoot">
+        <button id="addPdf">Add a PDF</button>
+        <button id="addBlank">Add blank page</button>
+      </div>
+    </aside>
+    <div id="view" tabindex="-1"><div id="pages"></div></div>
+  </main>
+</div>
+
+<dialog id="sigDlg" aria-label="Signature">
+  <h2>Signature</h2>
+  <div class="tabs" role="tablist">
+    <button data-tab="draw" role="tab">Draw</button>
+    <button data-tab="type" role="tab">Type</button>
+    <button data-tab="upload" role="tab">Upload</button>
+  </div>
+  <div data-pane="draw"><canvas id="sigPad" width="1040" height="400"></canvas></div>
+  <div data-pane="type">
+    <input id="sigName" placeholder="Your name" autocomplete="off" aria-label="Your name">
+    <div id="sigShow"></div>
+  </div>
+  <div data-pane="upload">
+    <button id="sigPick">Choose a picture</button>
+    <label><input type="checkbox" id="sigClear" checked> Make the white background transparent</label>
+  </div>
+  <div id="sigOld"></div>
+  <div class="row end">
+    <label id="sigInk">Ink <input type="color" id="sigColor" value="#14213d"></label>
+    <span class="grow"></span>
+    <button id="sigReset">Clear</button>
+    <button id="sigCancel">Cancel</button>
+    <button id="sigOk" class="main">Place signature</button>
+  </div>
+</dialog>
+
+<dialog id="saveDlg" aria-label="Download">
+  <h2>Download PDF</h2>
+  <label class="col">File name <input id="saveName" autocomplete="off"></label>
+  <label id="flatRow"><input type="checkbox" id="flat">
+    <span>Also remove what is hidden on <span id="flatPages"></span>
+      <small>Old text you changed is taken out of the file by itself. A picture, a drawing or some special text under a white-out or edit can't be taken out separately. Tick this to save those pages as pictures instead: nothing hidden is left, but their text can't be selected.</small></span></label>
+  <div class="row end">
+    <span class="grow"></span>
+    <button id="saveCancel">Cancel</button>
+    <button id="saveOk" class="main">Download</button>
+  </div>
+</dialog>
+
+<input type="file" id="filePdf" accept="application/pdf,.pdf" multiple hidden>
+<input type="file" id="fileImg" accept="image/*" hidden>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="lib/pdf.min.js"></script>
+<script src="lib/pdf-lib.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
