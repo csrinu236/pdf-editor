@@ -17,18 +17,27 @@ svg.i{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stro
 .grow{flex:1}.gap{width:10px}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 
-#start{height:100%;display:grid;place-items:center;padding:20px}
+#start{height:100%;overflow-y:auto;display:grid;place-items:center;padding:20px}
 #drop{width:min(640px,100%);background:var(--bar);padding:clamp(36px,9vw,84px) clamp(20px,6vw,60px);border:2px dashed var(--dim);border-radius:10px}
 #drop h1{margin:0 0 10px;font-size:clamp(34px,6vw,50px);line-height:1.05;letter-spacing:-.02em}
 #drop p{margin:0 0 26px;color:var(--dim);font-size:17px;max-width:44ch}
 #drop button{min-height:46px;padding:0 20px;border-color:var(--line)}
 #drop button.main{border-color:transparent}
+#recent{margin-top:34px;padding-top:22px;border-top:1px solid var(--line)}
+#recent h2{margin:0 0 8px;font-size:18px}
+#recentList{list-style:none;margin:0 0 10px;padding:0;max-height:38vh;overflow-y:auto}
+#recentList li{display:flex;gap:8px;align-items:center;padding:3px}
+#recentList .go{flex:1;flex-direction:column;align-items:flex-start;justify-content:center;gap:0;padding:6px 14px;text-align:left}
+#recentList strong,#recentList small{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+#recentList small{margin:0}
 body.over #drop,body.over #view{outline:3px solid var(--sel);outline-offset:-3px}
 
 #app{height:100%;display:flex;flex-direction:column}
 header,#tools,#props{background:var(--bar);display:flex;align-items:center;gap:2px;padding:6px 12px;flex:none}
 header{border-bottom:1px solid var(--line)}
 #fname{padding:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#kept{color:var(--dim);font-size:13px;white-space:nowrap}
+#kept.bad{color:light-dark(#b00020,#ff8a80);font-weight:600}
 #zfit{width:64px;justify-content:center;font-variant-numeric:tabular-nums}
 #tools{overflow-x:auto}
 #tools button{flex:none}
@@ -116,7 +125,7 @@ small{display:block;color:var(--dim);font-size:13.5px;margin-top:3px}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111;color:#fff;padding:11px 16px;border-radius:8px;max-width:min(560px,92vw);opacity:0;pointer-events:none;transition:opacity .15s;z-index:9}
 #toast.show{opacity:1}
 @media(max-width:760px){
-  #fname{max-width:40vw}#reopen,#zin,#zout,.gap{display:none}
+  #fname{max-width:40vw}#kept:not(.bad),#reopen,#zin,#zout,.gap{display:none}
   main{position:relative}aside{position:absolute;z-index:3;inset:0 auto 0 0}
   #tools button span{display:none}#tools button{min-width:42px;justify-content:center}
 }

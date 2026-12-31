@@ -11,10 +11,15 @@
 <section id="start">
   <div id="drop">
     <h1>Edit a PDF</h1>
-    <p>Drop a file here, or choose one. It opens in this browser tab and is never uploaded.</p>
+    <p>Drop a file here, or choose one. It opens in this browser tab and is never uploaded. Your changes are backed up in this browser as you work.</p>
     <div class="row">
       <button id="openBtn" class="main">Choose PDF</button>
       <button id="blankBtn">Start with a blank page</button>
+    </div>
+    <div id="recent" hidden>
+      <h2>Continue where you left off</h2>
+      <ul id="recentList"></ul>
+      <small>These copies are only in this browser. They are removed after 30 days, or a day after you download the PDF.</small>
     </div>
   </div>
 </section>
@@ -23,6 +28,7 @@
   <header>
     <button id="pagesBtn" aria-label="Show or hide pages" title="Show or hide pages"></button>
     <strong id="fname"></strong>
+    <span id="kept"></span>
     <span class="grow"></span>
     <button id="undo" aria-label="Undo" title="Undo (Ctrl+Z)"></button>
     <button id="redo" aria-label="Redo" title="Redo (Ctrl+Shift+Z)"></button>

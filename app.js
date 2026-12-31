@@ -94,9 +94,153 @@ function travel(step) {
   layout();
 }
 
+/* ---------- a copy of the work in this browser ----------
+   Changes are written to the browser's own database as they are made, so that closing or reloading the tab loses nothing.
+   works: {id, when, name, docs, pics, pages, done, changes}; files and pictures hold what the pages use. */
+
+const KEEP = {open: 30, done: 1};   // days that a copy is kept: not downloaded yet / downloaded
+const work = {id: '', kept: '', done: false, name: '', has: new Set(), free: null, timer: 0, queue: Promise.resolve(), failed: false};
+const stateNow = () => JSON.stringify(S.pages.map(p => ({...p, objs: tidy(p.objs)})));
+const unsafe = () => { if (!S.pages.length) return false; const now = stateNow(); return now !== savedState && now !== work.kept; };
+
+let dbase = null;
+const database = () => dbase ||= new Promise((ok, no) => {
+  const q = indexedDB.open('pdf-editor', 1);
+  q.onupgradeneeded = () => { for (const n of ['works', 'files', 'pictures']) q.result.createObjectStore(n, {keyPath: 'id'}); };
+  q.onsuccess = () => ok(q.result);
+  q.onerror = () => { dbase = null; no(q.error); };
+});
+async function stored(mode, run) {   // run(store by name) gives one request; returns its result once everything is written
+  const d = await database();
+  return new Promise((ok, no) => {
+    const t = d.transaction(['works', 'files', 'pictures'], mode), q = run(n => t.objectStore(n));
+    t.oncomplete = () => ok(q?.result);
+    t.onabort = t.onerror = () => no(t.error || Error('not stored'));
+  });
+}
+async function claim(id) {     // one tab per copy: false if another tab has it open
+  if (!navigator.locks) return true;
+  return new Promise(ok => navigator.locks.request('pdf-editor-' + id, {ifAvailable: true}, l => {
+    if (!l) return ok(false);
+    return new Promise(free => { work.free = free; ok(true); });
+  }).catch(() => ok(true)));
+}
+function newWork() {
+  if (work.kept && !work.done) toast(`Your changes to ${work.name} are kept. Reload this page to get back to them.`);
+  work.free?.();
+  Object.assign(work, {id: Date.now().toString(36) + uid(), kept: '', done: false, name: docs[0].name, has: new Set(), free: null, failed: false});
+  showKept();
+}
+function backup() { clearTimeout(work.timer); work.timer = setTimeout(backupNow, 400); }
+function backupNow() {
+  clearTimeout(work.timer);
+  return work.queue = work.queue.then(writeBackup).catch(e => {
+    console.warn('No backup:', e);
+    if (!work.failed) toast("This browser can't keep a copy of your changes. Download the PDF before you close this tab.");
+    work.failed = true;
+    showKept();
+  });
+}
+async function writeBackup() {
+  if (!S.pages.length || !work.id) return;
+  const {id, has} = work, now = stateNow(), done = now === savedState;
+  if (done ? !work.kept || work.done : now === work.kept && !work.done) return;   // nothing new
+  const pics = [...new Set(S.pages.flatMap(p => p.objs.map(o => o.key).filter(Boolean)))], files = [...docs];
+  const changes = S.pages.reduce((n, p) => n + tidy(p.objs).filter(o => !o.by && !o.on).length, 0);
+  if (!work.free) await claim(id);
+  await stored('readwrite', s => {
+    for (const d of files) if (!has.has(d.id)) s('files').put({id: d.id, name: d.name, bytes: d.bytes});
+    for (const k of pics) if (!has.has(k)) { const {bytes, jpg, w, h} = assets[k]; s('pictures').put({id: k, bytes, jpg, w, h}); }
+    return s('works').put({id, when: Date.now(), name: files[0].name, docs: files.map(d => d.id), pics, pages: now, done, changes});
+  });
+  for (const k of [...files.map(d => d.id), ...pics]) has.add(k);
+  if (work.id === id) { Object.assign(work, {kept: now, done, failed: false}); showKept(); }
+}
+function showKept() {
+  $('kept').textContent = work.failed ? 'Not backed up' : work.kept ? 'Backed up' : '';
+  $('kept').title = work.failed ? 'This browser did not keep a copy. Download the PDF before you close this tab.' : 'Your changes are kept in this browser. If the tab closes, open this page again to continue.';
+  $('kept').classList.toggle('bad', work.failed);
+}
+
+async function showRecent() {  // the start page's list of work to go on with; old copies are removed here
+  const open = new Set((await navigator.locks?.query?.().catch(() => null))?.held?.map(l => l.name) || []), day = 864e5;
+  const all = (await stored('readonly', s => s('works').getAll())).sort((a, b) => b.when - a.when);
+  const free = all.filter(w => !open.has('pdf-editor-' + w.id)), old = free.filter(w => Date.now() - w.when > day * (w.done ? KEEP.done : KEEP.open));
+  await forget(old.map(w => w.id));
+  const list = free.filter(w => !old.includes(w));
+  $('recent').hidden = !list.length;
+  $('recentList').replaceChildren(...list.map(w => {
+    const li = document.createElement('li'), go = document.createElement('button'), bin = document.createElement('button'), name = document.createElement('strong'), info = document.createElement('small');
+    name.textContent = w.name;
+    info.textContent = `${w.changes ? `${w.changes} change${w.changes > 1 ? 's' : ''}` : 'Pages changed'}, ${new Date(w.when).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'})}${w.done ? ', downloaded' : ', not downloaded'}`;
+    go.className = 'go'; go.append(name, info); go.onclick = () => openWork(w.id);
+    bin.textContent = 'Remove'; bin.setAttribute('aria-label', `Remove ${w.name}`);
+    bin.onclick = async () => {
+      if (!bin.dataset.sure) { bin.dataset.sure = 1; bin.textContent = 'Remove for good?'; return; }
+      await forget([w.id]);
+      showRecent();
+    };
+    li.append(go, bin);
+    return li;
+  }));
+}
+async function forget(ids) {   // remove copies, and the files and pictures that no other copy uses
+  if (!ids.length) return;
+  const d = await database();
+  await new Promise((ok, no) => {
+    const t = d.transaction(['works', 'files', 'pictures'], 'readwrite'), s = n => t.objectStore(n);
+    for (const id of ids) s('works').delete(id);
+    s('works').getAll().onsuccess = e => {
+      const used = new Set(e.target.result.flatMap(w => [...w.docs, ...w.pics]));
+      for (const n of ['files', 'pictures']) s(n).getAllKeys().onsuccess = e => { for (const k of e.target.result) if (!used.has(k)) s(n).delete(k); };
+    };
+    t.oncomplete = ok; t.onabort = t.onerror = () => no(t.error);
+  });
+}
+async function openWork(id) {
+  document.body.classList.add('busy');
+  try {
+    const w = await stored('readonly', s => s('works').get(id));
+    if (!w) throw Error('This copy is no longer there');
+    if (!await claim(id)) throw Error(`${w.name} is open in another tab`);
+    const free = work.free, opened = [];
+    for (const k of w.docs) { const f = await stored('readonly', s => s('files').get(k)); opened.push(await readPdf(new File([f.bytes], f.name), k)); }
+    for (const k of w.pics) { const a = await stored('readonly', s => s('pictures').get(k)); assets[k] = {url: URL.createObjectURL(new Blob([a.bytes], {type: a.jpg ? 'image/jpeg' : 'image/png'})), bytes: a.bytes, jpg: a.jpg, w: a.w, h: a.h}; }
+    docs = opened;
+    S.pages = JSON.parse(w.pages);
+    await reattach();
+    work.free = null; work.kept = '';
+    begin();
+    Object.assign(work, {id, kept: w.pages, done: w.done, free, has: new Set([...w.docs, ...w.pics])});
+    if (!w.done) savedState = '';
+    showKept();
+  } catch (e) {
+    console.warn(e);
+    work.free?.(); work.free = null;
+    toast(`That work could not be opened: ${e.message}`);
+    showRecent();
+  }
+  document.body.classList.remove('busy');
+}
+async function reattach() {    // load the fonts that restored text uses, and check that each edit still belongs to its line
+  for (const p of S.pages) {
+    if (p.src < 0 || !p.objs.length) continue;
+    const lines = await findLines(await docs[p.src].pdf.getPage(p.idx + 1), docs[p.src].lib);
+    for (const o of p.objs) if (o.line != null && lines[o.line]?.text !== o.old) {   // the lines are numbered differently now
+      const c = o.cover.parts[0], near = L => Math.hypot(L.x - c.x, L.y - c.y - L.size);
+      const n = lines.map((L, n) => [near(L), n]).filter(([d, n]) => lines[n].text === o.old && d < lines[n].size * 2).sort((a, b) => a[0] - b[0])[0]?.[1];
+      o.line = n ?? null;
+      o.after = [];
+    }
+  }
+  const missing = () => S.pages.flatMap(p => p.objs).filter(o => o.t === 'text' && o.font.startsWith('pdf-') && !FONTS[o.font]);
+  for (const d of docs) for (let n = 1; n <= d.pdf.numPages && missing().length; n++) await findLines(await d.pdf.getPage(n), d.lib);   // text pasted from another page
+  for (const o of missing()) o.font = 'Times';
+}
+
 /* ---------- opening files ---------- */
 
-async function readPdf(file) {
+async function readPdf(file, id = uid()) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   let lib;
   try {
@@ -109,7 +253,8 @@ async function readPdf(file) {
   // isEvalSupported:false closes a known hole in this pdf.js version (CVE-2024-4367)
   // fontExtraProperties keeps each font's file and character map, so that edits can use the PDF's own fonts
   const pdf = await pdfjsLib.getDocument({data: bytes.slice(), isEvalSupported: false, fontExtraProperties: true}).promise;
-  return {name: file.name, bytes, pdf, lib};
+  lib.key = id;
+  return {id, name: file.name, bytes, pdf, lib};
 }
 
 async function pagesOf(src) {
@@ -163,6 +308,7 @@ function begin() {
   hist = []; hi = -1; sel = null; editing = null;
   cur = S.pages[0].id;
   $('fname').textContent = docs[0].name;
+  newWork();
   setTool('edit');
   fit();
   commit();
@@ -223,7 +369,7 @@ async function paint(v) {
   v.canvas = c;
   if (v.main && !v.lines) {
     v.lines = await findLines(pg, docs[p.src].lib); drawLines(p);
-    v.pics = (await marksOf(pg)).pics;
+    ({rules: v.rules, pics: v.pics} = await marksOf(pg));
     if (v.pics.length) drawLines(p);
   }
 }
@@ -324,16 +470,19 @@ function fontObject(lib, idx, f) {   // the font in the file that pdf.js calls f
   return found.size === 1 ? [...found][0] : null;
 }
 
-async function ownFont(pg, lib, name, fam, b, i) {   // make a font of the PDF usable for edits; returns its key, or ''
-  const key = 'pdf-' + name;
-  if (key in FONTS) return FONTS[key] ? key : '';
-  FONTS[key] = null;
+const fontJobs = new Map();
+function ownFont(pg, lib, name, fam, b, i) {   // make a font of the PDF usable for edits; gives its key, or ''
+  if (!fontJobs.has(name)) fontJobs.set(name, loadOwn(pg, lib, name, fam, b, i));   // pages are read at the same time: they share the job
+  return fontJobs.get(name);
+}
+async function loadOwn(pg, lib, name, fam, b, i) {
   try {
     const f = pg.commonObjs.get(name);
     if (!f?.toUnicode || !f.toFontChar || f.isType3Font || f.vertical) return '';
     const hit = fontObject(lib, pg.pageNumber - 1, f);
     if (!hit) return '';
-    const [dict, obj] = hit;
+    const [dict, obj] = hit, key = `pdf-${lib.key}-${obj instanceof PDFRef ? obj.objectNumber : f.name.replace(/\W/g, '')}`;   // pdf.js's own names change every time
+    if (FONTS[key]) return FONTS[key].obj === obj ? key : '';
     if (f.composite && (nameOf(lib.context.lookup(dict.get(N('Encoding')))) !== 'Identity-H' || !f.data)) return '';
     const glyphs = f.data && charMap(f.data), enc = new Map(), tu = f.toUnicode._map;
     let spCode = null;
@@ -376,6 +525,11 @@ const lineCache = new Map();
 async function findLines(pg, lib) {
   if (lineCache.has(pg)) return lineCache.get(pg);
   const vp = pg.getViewport({scale: 1}), tc = await pg.getTextContent(), out = [];
+  const names = [...new Set(tc.items.map(it => it.fontName).filter(Boolean))], ready = n => { try { return !!pg.commonObjs.get(n); } catch { return false; } };
+  if (!names.every(ready)) {   // the page has not been drawn yet
+    await marksOf(pg);
+    await Promise.race([Promise.all(names.map(n => new Promise(r => pg.commonObjs.get(n, r)))), new Promise(r => setTimeout(r, 5000))]);
+  }
   const fonts = {};
   const fontOf = name => fonts[name] ||= (() => {
     let real = '', f = {};
@@ -862,6 +1016,7 @@ function objEl(o, live) {
   else if (o.p) s.width = s.height = '1px';   // browsers skip an svg of no size
   if (o.t === 'text') {
     s.font = cssFont(o, o.size).replace('px ', 'px/1.2 ');
+    s.fontKerning = s.fontVariantLigatures = 'none';   // setting the font turns them on again; PDF text has neither
     s.color = o.color;
     e.textContent = o.text;
     s.transform += ` translateY(${settle(o)}px)`;
@@ -905,12 +1060,15 @@ function select(id) {
   for (const p of new Set([p0, p1])) if (p) drawObjs(p);
   props();
 }
+function tidy(objs) {          // without empty text, and originals that are as they were: the page itself shows those
+  const kept = objs.filter(o => o.cover ? o.on || look(o) !== o.was : o.t !== 'text' || o.text.trim());
+  return kept.filter(o => !o.on || look(o) !== o.was || kept.some(q => q.id === o.on));
+}
 function finish() {            // end text editing, drop objects that came to nothing, deselect
   stopEdit();
   const [p, o] = selected();
   sel = null;
-  if (o && (o.cover ? look(o) === o.was : o.t === 'text' && !o.text.trim())) p.objs.splice(p.objs.indexOf(o), 1);
-  if (p) p.objs = p.objs.filter(q => !((q.by || (q.on && !p.objs.some(m => m.id === q.on))) && look(q) === q.was));   // back where they were: the page itself shows them
+  if (p) p.objs = tidy(p.objs);
   if (p) drawObjs(p);
   if (hi >= 0) commit();
   props();
@@ -926,7 +1084,7 @@ function startEdit(p, o) {
   if (e.contentEditable !== 'plaintext-only') e.contentEditable = 'true';
   e.spellcheck = false;
   editing = {e, o, p};
-  e.oninput = () => { o.text = e.innerText.replace(/\n$/, '').replace(/\u00a0/g, ' '); space(e, o); if (flow(p, o)) redrawAround(p, o, e); };
+  e.oninput = () => { o.text = e.innerText.replace(/\n$/, '').replace(/\u00a0/g, ' '); space(e, o); if (flow(p, o)) redrawAround(p, o, e); backup(); ready(); };
   e.onblur = () => stopEdit();
   e.focus();
   const r = document.createRange();
@@ -943,12 +1101,13 @@ function redrawAround(p, o, e) {   // redraw a page's objects, but leave the one
   e.after(...p.objs.slice(i + 1).map(q => objEl(q, true)));
   drawLines(p);
 }
+const told = new Set();        // letters that a font lacks, once they have been mentioned
 function stopEdit() {
   if (!editing) return;
   const {e, p, o} = editing, miss = lacking(o);
   editing = null;
-  if (miss.length && o.told !== miss.join('')) {
-    o.told = miss.join('');
+  if (miss.length && !told.has(o.font + miss.join(''))) {
+    told.add(o.font + miss.join(''));
     if (!FONTS[o.font].full) toast(`The font inside this PDF has no ${miss.join(' ')} so a similar font is used for ${miss.length > 1 ? 'those' : 'that'}.`);
   }
   e.onblur = null;
@@ -956,6 +1115,7 @@ function stopEdit() {
   if (o.cover && look(o) !== o.was && tooLong(p, o)) toast('This line is now too long for the page. Make the text smaller, or press Enter to continue on a new line.');
   drawObjs(p);
   drawThumb(p);
+  ready();
 }
 function removeSel() {
   stopEdit();
@@ -979,7 +1139,7 @@ function addObj(p, o) {
 }
 function copyOf(o) {
   const c = JSON.parse(JSON.stringify(o));
-  delete c.cover; delete c.was; delete c.line; delete c.told;
+  delete c.cover; delete c.was; delete c.line;
   for (const k of ['pic', 'on', 'by', 'after', 'shift', 'old', 'len']) delete c[k];
   c.id = uid(); c.x += 12; c.y += 12;
   return c;
@@ -1200,10 +1360,14 @@ function compare(on) {         // show the pages as they were, with the changed 
   $('cmp').setAttribute('aria-pressed', on);
   props();
 }
+function ready() {             // what can be undone and compared, also while typing
+  $('cmp').disabled = !S.pages.some(p => tidy(p.objs).length);
+  $('undo').disabled = hi <= 0 && stateNow() === hist[hi];
+}
 function bar() {
-  $('cmp').disabled = !S.pages.some(p => p.objs.length);
+  backup();
+  ready();
   if (comparing() && $('cmp').disabled) compare(false);
-  $('undo').disabled = hi <= 0;
   $('redo').disabled = hi >= hist.length - 1;
   $('zfit').textContent = Math.round(z * 75) + '%';
 }
@@ -1794,6 +1958,7 @@ async function save() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     savedState = hist[hi];
+    backup();
     $('saveDlg').close();
   } catch (e) {
     console.error(e);
@@ -1805,13 +1970,12 @@ async function save() {
 
 /* ---------- buttons, keys, dropping files ---------- */
 
-const dirty = () => S.pages.length && hist[hi] !== savedState;
 let pickFresh = true;
 function pick(fresh) { pickFresh = fresh; $('filePdf').click(); }
 $('filePdf').onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) openFiles(f, pickFresh); };
 $('openBtn').onclick = () => pick(true);
 $('blankBtn').onclick = openBlank;
-$('reopen').onclick = () => { finish(); if (!dirty() || confirm('Open another PDF? Changes you have not downloaded will be lost.')) pick(true); };
+$('reopen').onclick = async () => { finish(); await backupNow(); if (!unsafe() || confirm('Open another PDF? Changes you have not downloaded will be lost.')) pick(true); };
 $('undo').innerHTML = icon('undo'); $('redo').innerHTML = icon('redo'); $('zout').innerHTML = icon('minus'); $('zin').innerHTML = icon('plus'); $('pagesBtn').innerHTML = icon('pages');
 $('undo').onclick = () => travel(-1);
 $('redo').onclick = () => travel(1);
@@ -1873,6 +2037,8 @@ addEventListener('drop', async e => {
   else if (open && files.some(f => f.type.startsWith('image/'))) placeImage(files.find(f => f.type.startsWith('image/')));
   else toast(open ? 'Drop a PDF to add its pages, or a picture to place it' : 'Drop a PDF file here');
 });
-addEventListener('beforeunload', e => { if (dirty()) e.preventDefault(); });
+addEventListener('beforeunload', e => { if (unsafe()) { backupNow(); e.preventDefault(); } });   // only while the latest change is not backed up
+addEventListener('visibilitychange', () => { if (document.hidden) backupNow(); });
+showRecent().catch(e => console.warn('No backups here:', e));
 let resizeTimer;
 addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (!$('app').hidden && !editing) V.forEach(v => v.near && paint(v)); }, 200); });
