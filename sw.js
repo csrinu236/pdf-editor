@@ -1,6 +1,6 @@
 /* Keeps a copy of the editor in the browser, so that it opens without the internet. The newest files win whenever they can be had;
    fonts and the scan reader are big, so they are kept once they have been used. PDFs never come through here. */
-const STORE = 'pdf-editor', SHELL = ['./', 'index.html', 'style.css', 'app.js', 'script.js', 'wrap.js', 'para.js', 'find.js', 'lock.js', 'small.js', 'erase.js', 'jpg.js', 'forms.js', 'read.js', 'photos.js', 'phone.js', 'icon.svg', 'manifest.webmanifest', 'lib/pdf.min.js', 'lib/pdf.worker.min.js', 'lib/pdf-lib.min.js'];
+const STORE = 'pdf-editor', SHELL = ['./', 'index.html', 'style.css', 'app.js', 'script.js', 'wrap.js', 'para.js', 'brush.js', 'find.js', 'lock.js', 'small.js', 'erase.js', 'jpg.js', 'forms.js', 'read.js', 'photos.js', 'phone.js', 'icon.svg', 'manifest.webmanifest', 'lib/pdf.min.js', 'lib/pdf.worker.min.js', 'lib/pdf-lib.min.js'];
 self.addEventListener('install', e => e.waitUntil(caches.open(STORE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {

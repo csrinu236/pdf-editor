@@ -257,7 +257,8 @@ function done(M) {
   putCaret(M); followCaret(M); styleAtCaret(M); backup(); ready();
   loadScripts(M.chars.map(c => c.c).join(''))?.then(() => { if (editing?.para === M) { M.rows = M.rows.map(r => r.first ? r : {...r}); layRows(M, M.rows, M.rows.map((_, k) => k)); putCaret(M); } }, e => toast(e.message));
 }
-function stylePara(k, v, last) {   // font, size, bold, italic or colour of the selected letters, or of all
+const stylePara = (k, v, last) => paintPara(q => { restyle(q, k, v); if (['font', 'b', 'i'].includes(k)) { delete q.cs; delete q.ws; } }, last);
+function paintPara(turn, last) {   // change the style of the selected letters, or of all
   const M = editing.para, made = new Map();
   let [a, b] = rangeOf(M);
   if (a === b) { a = 0; b = M.chars.length; }
@@ -267,8 +268,7 @@ function stylePara(k, v, last) {   // font, size, bold, italic or colour of the 
     if (i < a || i >= b) return c;
     if (!made.has(c.s)) {
       const text = [...new Set(M.chars.slice(a, b).filter(d => d.s === c.s).map(d => d.c))].join(''), q = {...JSON.parse(JSON.stringify(c.s.q)), text};
-      restyle(q, k, v);
-      if (['font', 'b', 'i'].includes(k)) { delete q.cs; delete q.ws; }
+      turn(q);
       made.set(c.s, {q, rise: c.s.rise, key: styleKey(q) + Math.round(c.s.rise * 10)});
     }
     return {c: c.c, s: made.get(c.s)};

@@ -88,7 +88,7 @@ const PDFFONT = {
 
 const ICON = {
   edit: 'M5 3l14 8-6 2-3 6z', text: 'M5 6V4h14v2M12 4v16M9 20h6', image: 'M3 5h18v14H3zM3 16l5-5 5 5 3-3 5 5M15.5 9h.01',
-  sig: 'M3 17c4 0 6-12 9-12s-3 12 0 12 3-5 5-5 0 5 4 5M3 21h18', hl: 'M4 20h8M7 16l-1-4 9-9 5 5-9 9z', white: 'M7 20h12M4 14l9-9 7 7-8 8H9z',
+  sig: 'M3 17c4 0 6-12 9-12s-3 12 0 12 3-5 5-5 0 5 4 5M3 21h18', hl: 'M4 20h8M7 16l-1-4 9-9 5 5-9 9z', brush: 'M5 4h12v5H5zM17 6h3v6h-9v3M9 15h4v6H9z', white: 'M7 20h12M4 14l9-9 7 7-8 8H9z',
   rect: 'M4 6h16v12H4z', ellipse: 'M12 5c5 0 9 3 9 7s-4 7-9 7-9-3-9-7 4-7 9-7z', line: 'M4 20L20 4', arrow: 'M4 20L20 4M11 4h9v9',
   pen: 'M4 20l1-5L16 4l4 4L9 19z', tick: 'M4 13l5 5L20 6', cross: 'M6 6l12 12M18 6L6 18',
   undo: 'M9 6L4 11l5 5M4 11h10a6 6 0 010 12', redo: 'M15 6l5 5-5 5M20 11H10a6 6 0 000 12', minus: 'M5 12h14', plus: 'M5 12h14M12 5v14',
@@ -1408,6 +1408,11 @@ view.addEventListener('pointerdown', e => {
   if (!sheet) { finish(); return; }
   const p = page(sheet.dataset.id), s0 = spot(e, sheet);
   setCur(p.id);
+  if (brush) {
+    const le = e.target.closest('.line') || (e.pointerType === 'touch' && !oe ? nearLine(sheet, e.clientX, e.clientY) : null);
+    if (le || oe) drag = {mode: 'brush', p, n: le ? +le.dataset.n : null, id: oe?.dataset.id, s0, sheet};
+    return;
+  }
   if (tool === 'edit' || oe?.classList.contains('sel')) {   // what was just drawn can be adjusted without leaving the tool
     let hd = e.target.closest('[data-h]');
     if (hd && !crop) { const far = h => { const q = h.getBoundingClientRect(); return Math.hypot(q.left + q.width / 2 - e.clientX, q.top + q.height / 2 - e.clientY); }; hd = [...oe.querySelectorAll('.h')].reduce((a, b) => far(b) < far(a) ? b : a); }   // for a finger their targets are bigger than they look, and overlap on a small box
@@ -1441,8 +1446,8 @@ view.addEventListener('pointermove', e => {
   if (!drag.moved) drag.objs = JSON.stringify(p.objs);
   if (!drag.moved && o?.t === 'img' && !crop) { takeCaption(p, o); drag.caps = captions(p, o); }
   drag.moved = true;
-  if (mode === 'line' && e.pointerType === 'mouse') drag.to = [e.clientX, e.clientY];   // selects words from there to here
-  if (mode === 'line' || mode === 'text') return;
+  if (/line|brush/.test(mode) && e.pointerType === 'mouse') drag.to = [e.clientX, e.clientY];   // selects words from there to here
+  if (mode === 'line' || mode === 'text' || mode === 'brush') return;
   if (mode === 'pic') {
     const el = V.get(p.id).linesEl.querySelector(`.pic[data-n="${drag.n}"]`);
     drag.by = rot(dx, dy, -p.rot);
@@ -1480,6 +1485,7 @@ function endDrag() {
   drag = null;
   if (c0) return;
   if (mode === 'pic') { editPic(p, n, ...(moved && by || [])).then(() => drawLines(p)); return; }
+  if (mode === 'brush') { brushAt(drag0); return; }
   if (mode === 'line') { if (!moved || drag0.to) openLine(p, n, drag0.at, drag0.to); return; }
   if (mode === 'text') {
     const f = style.text, [x, y] = toBase(p, s0[0], s0[1] - f.size * .7);
@@ -1547,6 +1553,7 @@ function setTool(t) {
   if (t === 'image') { $('fileImg').dataset.for = 'image'; $('fileImg').click(); return; }
   if (t === 'sig') { openSig(); return; }
   if (comparing()) compare(false);
+  if (brush) dropStyle();
   if (t !== 'edit') finish();
   tool = view.dataset.tool = t;
   document.querySelectorAll('#tools button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === t));
@@ -1571,11 +1578,13 @@ function props() {
   if (s?.sw) h += `<label>Thickness <input id="pSw" type="number" data-k="sw" min="0.5" max="40" step="0.5" value="${s.sw}"></label>`;
   if (k === 'shape') h += `<label><input id="pFilled" type="checkbox" data-fill ${s.fill ? 'checked' : ''}> Fill</label>${s.fill ? `<input id="pFill" type="color" data-k="fill" value="${s.fill}" aria-label="Fill colour">` : ''}`;
   if (o?.t === 'img') h += `<button data-do="swap">${icon('image')}Replace</button><button data-do="crop">${icon('crop')}Crop</button><button data-do="turn">${icon('turn')}Rotate</button>`;
+  if (M || (o?.t === 'text' && o.text)) h += `<button data-do="style" title="Give other text the same font, size and colour">${icon('brush')}Copy style</button>`;
   if (M) h += `<button data-do="clear">${icon('bin')}Delete paragraph</button><span>${finger.matches ? 'Select' : 'Drag over'} words to change only those.</span>`;
   else if (o) h += `<button data-do="copy">${icon('copy')}Duplicate</button><button data-do="bin">${icon('bin')}Delete</button>`;
   else h += `<span>${finger.matches ? (HINT[t] || 'Drag on the page to draw it.').replace(/^Click/, 'Tap') : HINT[t] || 'Drag on the page to draw it. Hold Shift to keep it even.'}</span>`;
   if (o?.t === 'text' && o.old) h += '<span class="was">Before: <s></s></span>';
   if (crop) h = '<span>Drag the edges of the frame to choose the part to keep.</span><button data-do="cropOk" class="main">Crop</button><button data-do="cropNo">Cancel</button>';
+  if (brush) h = brushBar();
   if (comparing()) h = '<span>This is the original. The places you changed are marked in yellow. Click Compare again to see your version.</span>';
   P.innerHTML = h;
   if (P.querySelector('.was')) P.querySelector('.was s').textContent = o.old;
@@ -1634,6 +1643,8 @@ $('props').addEventListener('click', e => {
   if (b.dataset.do === 'turn') turnPic();
   if (b.dataset.do === 'bin') removeSel();
   if (b.dataset.do === 'clear') clearPara();
+  if (b.dataset.do === 'style') takeStyle();
+  if (b.dataset.do === 'styleEnd') dropStyle();
   if (b.dataset.do === 'copy') { const [p, o] = selected(); addObj(p, copyOf(o)); }
 });
 
@@ -2385,6 +2396,7 @@ addEventListener('keydown', e => {
   if (mod && k === 's') { e.preventDefault(); return openSave(); }
   if (mod && (k === 'f' || k === 'h')) { e.preventDefault(); return openFind(); }
   if (crop && (k === 'escape' || k === 'enter')) { e.preventDefault(); return endCrop(k === 'enter'); }
+  if (k === 'escape' && brush) return dropStyle();
   if (k === 'escape') { comparing() ? compare(false) : editing ? stopEdit() : (finish(), setTool('edit')); return; }
   if (typing) return;
   const [p, o] = selected();

@@ -142,6 +142,8 @@ test('opened again after closing, and after a reload: new lines and styles are s
   await b.key('Escape'); await b.key('Escape');
   const again = async () => { const o = await b.run(() => { const o = S.pages[0].objs.find(o => /^come|^and/.test(o.text) || o.at), r = document.querySelector(`#pages .o[data-id="${o.id}"]`).getBoundingClientRect(); return [r.x + 5, r.y + r.height / 2]; }); await b.click(...o); await b.until(() => editing?.para); };
   await again(); assert.deepEqual(await rows(), now); await check('again');
+  await pick('free to look', 0); await b.type('really and truly free at that time and also '); await check('longer');   // words move on, but not over a new line made by hand
+  const more = await rows(); assert.equal(more.at(-1), 'Last words'); assert.ok(more.at(-2).endsWith('them.'), more.join('|')); assert.equal(more[2], ''); assert.equal(more[1], 'not on holidays.');
   await b.key('Escape'); await b.key('Escape');
   await b.until(() => work.kept === stateNow());
   await b.go(); await b.run(() => showRecent()); await b.click('#recentList .go'); await b.until(() => V.get(S.pages[0]?.id)?.pics && !document.body.classList.contains('busy'));
