@@ -63,6 +63,10 @@ const web = {
     <img src="PHOTO" style="left:0;top:20mm"><b style="position:absolute;left:6mm;top:58mm;color:#fff;font-size:15pt">Caption here</b>
     <img src="PHOTO" style="left:95mm;top:32mm;transform:rotate(90deg)"><img src="PHOTO" style="left:0;top:90mm;width:50mm;border-radius:50%;object-fit:cover">
     <p style="position:absolute;top:150mm">Text under the photos.</p>`,
+  table: `<style>@page{size:A4;margin:25mm}body{font:11pt/1.25 "DejaVu Sans",sans-serif;margin:0}table{border-collapse:collapse;width:120mm}td{border:.7pt solid #000;padding:1pt 4pt;height:6mm}td+td{text-align:right}td+td+td{text-align:center}h3{text-align:center;margin:0 0 6mm;font-size:14pt}p{margin:0 0 5mm}.d{text-align:right}</style>
+    <h3>List of example items</h3><p class="d">City, 1 May 2024</p><p>The items below are only examples and have no meaning at all, but this text is long enough to need three lines on the page, which shows the editor how wide the text of the page is and that its lines go all the way to the margin.</p>
+    <table><tr><td>Chairs</td><td>550</td><td>new</td></tr><tr><td>Tables</td><td>550</td><td>used</td></tr><tr><td>Lamps</td><td>650</td><td>new</td></tr></table>
+    <table style="margin-top:8mm"><tr><td>Rent</td><td>1,250.00</td><td>paid</td></tr><tr><td>Power</td><td>75.50</td><td>open</td></tr><tr><td>Total</td><td><b>Rs.</b> 1,325.50</td><td>open</td></tr></table>`,
   caption: `<style>@page{size:A4;margin:20mm}body{font:12pt/1.3 "DejaVu Serif",serif;margin:0}figure{margin:0 0 14mm;width:75mm;text-align:center}img{width:75mm;height:50mm;display:block;margin-bottom:2mm}p{margin:0;width:75mm}</style>
     <figure><img src="PHOTO">Figure 1: the hill<br>behind the house</figure><img src="PHOTO"><p>This is not a caption but the start of a paragraph that goes on for some lines under the photo, so it has to stay where it is when the photo is moved.</p>`,
   scan: `<style>@page{size:A4;margin:0}body{margin:0}img{width:210mm;height:297mm;display:block}</style><img src="SCAN">`

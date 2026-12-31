@@ -22,9 +22,10 @@ test('edits come back after a reload, also ones still being typed', async () => 
   await b.line('Sri JOHN'); await b.type('Sri JOHN EXAMPLE SENIOR');
   await kept(b);
   assert.equal(await b.run(() => $('kept').textContent), 'Backed up');
-  const was = await b.run(() => stateNow()), out = await b.result();
+  assert.ok(await b.run(() => editing && work.kept.includes('Sri JOHN EXAMPLE SENIOR')), 'also while it is being typed');
   await b.run(() => finish());
   await kept(b);
+  const was = await b.run(() => stateNow()), out = await b.result();
   await b.go();
   assert.deepEqual(b.dialogs.splice(0), [], 'no warning when everything is backed up');
   const list = await recent(b);

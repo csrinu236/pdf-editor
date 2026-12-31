@@ -1050,6 +1050,7 @@ function textFor(p, n) {       // the text object that stands in for line n of a
   const [dx, dy] = rot(0, -baseline(o) * o.size, L.r);
   o.x = L.x + dx; o.y = L.y + dy;
   o.old = L.text; o.len = textWidth(o, L.text); o.after = following(v, n);
+  Object.assign(o, seatOf(p, n));
   o.was = look(o);
   return o;
 }
@@ -1066,13 +1067,16 @@ function following(v, n) {     // the pieces of text that carry on the same line
   return out;
 }
 function flow(p, o) {          // move the rest of the line along when edited text gets longer or shorter; true if anything moved
-  const v = V.get(p.id);
-  if (!o.after?.length || !v?.lines || !v.canvas || !v.rules || o.text.includes('\n')) return false;
+  const v = V.get(p.id), back = {right: 1, center: .5}[o.align] || 0;   // how much of the change goes to the left
+  if (!(o.after?.length || back) || !v?.lines || !v.canvas || !v.rules || o.text.includes('\n')) return false;
   const want = o.text.trim() ? textWidth(o, o.text) - o.len : 0, by = want - (o.shift || 0);
   if (Math.abs(by) < .02) return false;
-  const [dx, dy] = rot(by, 0, o.r);
-  for (const n of o.after) {
-    let q = p.objs.find(q => q.line === n);
+  const ahead = rot(by * (1 - back), 0, o.r), behind = rot(-by * back, 0, o.r);
+  o.x += behind[0]; o.y += behind[1];
+  for (const [n, [dx, dy]] of [...(o.after || []).map(n => [n, ahead]), ...(back && o.before || []).map(n => [n, behind])]) {
+    if (Math.hypot(dx, dy) < .001) continue;
+    let q = p.objs.find(q => typeof n === 'string' ? q.id === n : q.line === n);   // n: a line of the page, or the id of a piece that wrapping made
+    if (!q && typeof n === 'string') continue;
     if (!q) p.objs.push(q = {...textFor(p, n), by: o.id});
     q.x += dx; q.y += dy;
   }
@@ -1080,13 +1084,15 @@ function flow(p, o) {          // move the rest of the line along when edited te
   return true;
 }
 function tooLong(p, o) {       // does the line now run off the page?
-  return [o, ...p.objs.filter(q => o.after?.includes(q.line))].some(q => q.text.split('\n').some(t => { const [x, y] = rot(textWidth(q, t), 0, q.r); return q.x + x > p.w + 1 || q.x + x < -1 || q.y + y > p.h + 1 || q.y + y < -1; }));
+  return [o, ...p.objs.filter(q => o.after?.includes(q.line ?? q.id))].some(q => q.text.split('\n').some(t => { const [x, y] = rot(textWidth(q, t), 0, q.r); return q.x + x > p.w + 1 || q.x + x < -1 || q.y + y > p.h + 1 || q.y + y < -1; }));
 }
 async function editLine(p, n) {
   const v = V.get(p.id);
   if (!v.canvas || !v.lines?.[n]) return;
   v.rules = (await marksOf(await docs[p.src].pdf.getPage(p.idx + 1))).rules;
-  if (page(p.id) !== p || p.objs.some(o => o.line === n)) return;
+  if (page(p.id) !== p) return;
+  const had = p.objs.find(o => o.line === n);
+  if (had) { if (had.text) startEdit(p, had); return; }   // it became an object just now, because the paragraph was wrapped again
   const o = textFor(p, n);
   p.objs.push(o);
   startEdit(p, o);
@@ -1118,12 +1124,13 @@ function covers(p) {
   }));
 }
 
+const seat = o => `translate(${o.x}px,${o.y}px) rotate(${o.r}deg)${o.t === 'text' ? ` translateY(${settle(o)}px)` : ''}`;   // not left and top: browsers round those to whole pixels
 function objEl(o, live) {
   const e = document.createElement('div'), s = e.style, on = live && o.id === sel;
   e.className = `o ${o.t}`;
   e.dataset.id = o.id;
   if (o.t === 'gone') { e.hidden = true; return e; }
-  s.cssText = `transform:translate(${o.x}px,${o.y}px) rotate(${o.r}deg)`;   // not left and top: browsers round those to whole pixels
+  s.cssText = `transform:${seat(o)}`;
   if (o.w != null) { s.width = o.w + 'px'; s.height = o.h + 'px'; }
   else if (o.p) s.width = s.height = '1px';   // browsers skip an svg of no size
   if (o.t === 'text') {
@@ -1131,7 +1138,6 @@ function objEl(o, live) {
     s.fontKerning = s.fontVariantLigatures = 'none';   // setting the font turns them on again; PDF text has neither
     s.color = o.color;
     e.textContent = o.text;
-    s.transform += ` translateY(${settle(o)}px)`;
     space(e, o);
     if (!o.text) e.hidden = true;
   } else if (o.t === 'hl' || o.t === 'white') s.background = o.color;
@@ -1203,8 +1209,8 @@ function startEdit(p, o) {
   e.contentEditable = 'plaintext-only';
   if (e.contentEditable !== 'plaintext-only') e.contentEditable = 'true';
   e.spellcheck = false;
-  editing = {e, o, p};
-  e.oninput = () => { o.text = e.innerText.replace(/\n$/, '').replace(/\u00a0/g, ' '); space(e, o); if (flow(p, o)) redrawAround(p, o, e); backup(); ready(); };
+  editing = {e, o, p, before: o.text};
+  e.oninput = () => { o.text = e.innerText.replace(/\n$/, '').replace(/\u00a0/g, ' '); space(e, o); if (flow(p, o)) { e.style.transform = seat(o); redrawAround(p, o, e); } backup(); ready(); };
   e.onblur = () => stopEdit();
   e.focus();
   const r = document.createRange();
@@ -1224,7 +1230,7 @@ function redrawAround(p, o, e) {   // redraw a page's objects, but leave the one
 const told = new Set();        // letters that a font lacks, once they have been mentioned
 function stopEdit() {
   if (!editing) return;
-  const {e, p, o} = editing, miss = lacking(o);
+  const {e, p, o, before} = editing, miss = lacking(o);
   editing = null;
   if (miss.length && !told.has(o.font + miss.join(''))) {
     told.add(o.font + miss.join(''));
@@ -1232,10 +1238,17 @@ function stopEdit() {
   }
   e.onblur = null;
   e.blur();
-  if (o.cover && look(o) !== o.was && tooLong(p, o)) toast('This line is now too long for the page. Make the text smaller, or press Enter to continue on a new line.');
+  if (o.text !== before) wrap(p, o);
   drawObjs(p);
   drawThumb(p);
   ready();
+}
+function wrap(p, o) {          // fit an edited line into its paragraph
+  const more = rewrap(p, o);
+  if (sel === o.id && (!o.text || !p.objs.includes(o))) sel = null;
+  if (more > 0 && bumps(p, o)) toast(`This paragraph is now ${more > 1 ? more + ' lines' : 'a line'} longer and runs into what is below it. Shorten it, or make the text smaller.`);
+  else if (o.cover && look(o) !== o.was && overCell(p, o)) toast('This is now wider than its table cell. Make the text smaller to fit.');
+  else if (o.cover && look(o) !== o.was && tooLong(p, o)) toast('This line is now too long for the page. Make the text smaller, or press Enter to continue on a new line.');
 }
 function removeSel() {
   stopEdit();
@@ -1260,7 +1273,7 @@ function addObj(p, o) {
 function copyOf(o) {
   const c = JSON.parse(JSON.stringify(o));
   delete c.cover; delete c.was; delete c.line;
-  for (const k of ['pic', 'cap', 'on', 'by', 'after', 'shift', 'old', 'len']) delete c[k];
+  for (const k of ['pic', 'cap', 'on', 'at', 'by', 'align', 'before', 'after', 'shift', 'old', 'len']) delete c[k];
   c.id = uid(); c.x += 12; c.y += 12;
   return c;
 }
@@ -1289,7 +1302,7 @@ view.addEventListener('pointerdown', e => {
       const id = oe.dataset.id, again = sel === id;
       select(id);
       const o = p.objs.find(o => o.id === id);
-      if (crop && !hd) return;
+      if (!o || (crop && !hd)) return;
       drag = {mode: hd ? hd.dataset.h : 'move', p, o, s0, sheet, again, c0: crop && {...crop}, o0: JSON.parse(JSON.stringify(o)), tw: oe.offsetWidth};
     } else {
       finish();
@@ -1455,7 +1468,7 @@ function setProp(k, v, done) {
       const [dx, dy] = rot(0, before - baseline(o) * o.size, o.r);
       o.x += dx; o.y += dy;
     }
-    if (o.t === 'text') flow(p, o);
+    if (o.t === 'text') { flow(p, o); if (done && k !== 'color') wrap(p, o); }
     drawObjs(p);
     if (done) commit();
   }
@@ -1540,7 +1553,7 @@ function pageAct(id, act) {
     const c = JSON.parse(JSON.stringify(p));
     c.id = uid();
     const ids = new Map(c.objs.map(o => [o.id, uid()]));
-    c.objs.forEach(o => { o.id = ids.get(o.id); if (o.by) o.by = ids.get(o.by); if (o.on) o.on = ids.get(o.on); });
+    c.objs.forEach(o => { o.id = ids.get(o.id); if (o.by) o.by = ids.get(o.by); if (o.after) o.after = o.after.map(q => ids.get(q) ?? q); if (o.on) o.on = ids.get(o.on); });
     S.pages.splice(n + 1, 0, c);
   }
   if (act === 'up' && n) S.pages.splice(n - 1, 0, S.pages.splice(n, 1)[0]);
