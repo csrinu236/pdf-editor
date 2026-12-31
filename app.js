@@ -69,7 +69,7 @@ const V = new Map(), T = new Map();   // page id -> main view / thumbnail
 
 const style = {                // options used for the next new object
   text: {font: 'Helvetica', size: 14, b: false, i: false, color: '#111111'},
-  hl: {color: '#ffe600'}, white: {color: '#ffffff'},
+  hl: {color: '#ffe600'}, white: {color: '#ffffff', paper: true},
   shape: {color: '#d62828', sw: 2, fill: ''},
   stroke: {color: '#d62828', sw: 2}, pen: {color: '#1668e3', sw: 2.5}, mark: {color: '#111111', sw: 2}
 };
@@ -846,6 +846,22 @@ async function photoCanvas(pg, pic) {   // the photo as the page shows it, cropp
   x.drawImage(src, 0, 0, pic.W, pic.H);
   return c;
 }
+function paperAt(v, p, b) {    // the colour of the paper around a box: in a scan no two dots are the same, so it is the middle of the commonest ones
+  if (!v?.canvas) return '#ffffff';
+  const C = v.canvas, k = C.width / p.w, e = extent([[0, 0], [b.w, 0], [0, b.h], [b.w, b.h]].map(q => { const [x, y] = rot(...q, b.r); return [(b.x + x) * k, (b.y + y) * k]; })), m = Math.max(3, Math.round(2.5 * k));
+  const x0 = clamp(Math.floor(e[0]) - m, 0, C.width - 1), y0 = clamp(Math.floor(e[1]) - m, 0, C.height - 1), x1 = clamp(Math.ceil(e[2]) + m, x0 + 1, C.width), y1 = clamp(Math.ceil(e[3]) + m, y0 + 1, C.height), dots = [], same = new Map(), bright = new Uint32Array(258);
+  for (const q of [[x0, y0, x1 - x0, m], [x0, y1 - m, x1 - x0, m], [x0, y0, m, y1 - y0], [x1 - m, y0, m, y1 - y0]]) {
+    const d = C.getContext('2d').getImageData(...q).data;
+    for (let i = 0; i < d.length; i += 4) { if (!d[i + 3]) continue; const c = d[i] << 16 | d[i + 1] << 8 | d[i + 2], l = Math.round((d[i] * 3 + d[i + 1] * 6 + d[i + 2]) / 10); dots.push([d[i], d[i + 1], d[i + 2], l]); same.set(c, (same.get(c) || 0) + 1); bright[l]++; }
+  }
+  if (!dots.length) return '#ffffff';
+  const [top, n] = [...same].reduce((a, q) => q[1] > a[1] ? q : a);
+  if (n > dots.length * .4) return '#' + top.toString(16).padStart(6, '0');   // not a scan
+  let best = 0, most = -1;
+  for (let l = 0, sum = 0; l < 256; l++) { sum += bright[l] - (l > 12 ? bright[l - 13] : 0); if (sum > most) { most = sum; best = l - 6; } }
+  const near = dots.filter(q => Math.abs(q[3] - best) < 9);
+  return hex(...[0, 1, 2].map(i => Math.round(near.reduce((a, q) => a + q[i], 0) / near.length)));
+}
 function around(v, p, b) {     // the commonest colour just outside a box
   const k = v.canvas.width / p.w, C = v.canvas, e = extent([[0, 0], [b.w, 0], [0, b.h], [b.w, b.h]].map(q => { const [x, y] = rot(...q, b.r); return [(b.x + x) * k, (b.y + y) * k]; }));
   const x0 = clamp(Math.floor(e[0]) - 3, 0, C.width - 1), y0 = clamp(Math.floor(e[1]) - 3, 0, C.height - 1), x1 = clamp(Math.ceil(e[2]) + 3, x0 + 1, C.width), y1 = clamp(Math.ceil(e[3]) + 3, y0 + 1, C.height), n = new Map();
@@ -1117,7 +1133,7 @@ function space(e, o) {         // make the text on screen as wide as it will be 
 const lacking = o => FONTS[o.font] ? [...new Set(o.text)].filter(c => /\S/.test(c) && !FONTS[o.font].enc.has(c) && !scriptOf(c)) : [];
 
 function textFor(p, n) {       // the text object that stands in for line n of a page
-  const v = V.get(p.id), L = v.lines[n], [bg, ink] = sample(v, p, lineBox(L));
+  const v = V.get(p.id), L = v.lines[n], [flat, ink] = sample(v, p, lineBox(L)), bg = L.ocr ? paperAt(v, p, lineBox(L)) : flat;
   const o = {id: uid(), t: 'text', line: n, r: L.r, text: L.text, size: L.size, font: L.own || L.font, b: L.b, i: L.i, ...(L.fat > .005 && {fat: Math.round(Math.min(L.fat, .08) * 1e4) / 1e4}), color: ink, cover: patch(v, p, L, v.rules, bg)};
   if (L.own) {                 // same font, same size; spread the words as they were (justified text)
     o.own = L.own;
@@ -1469,13 +1485,14 @@ function endDrag() {
     if (!made) return;
     if ('rect ellipse line arrow'.includes(tool)) { setTool('edit'); sel = made.id; }
     if (tool === 'white' || tool === 'hl') sel = made.id;   // to adjust it. The tool stays, for the next one
+    if (made.paper) made.color = paperAt(V.get(p.id), p, made);
     drawObjs(p);
     commit();
     props();
     return;
   }
   if (!moved && again && o.t === 'text') return startEdit(p, o);
-  if (moved) { commit(); props(); }
+  if (moved) { if (o.paper) { o.color = paperAt(V.get(p.id), p, o); drawObjs(p); } commit(); props(); }
 }
 view.addEventListener('pointerup', endDrag);
 function dropDrag() {          // the browser took the finger's movement for scrolling, or a second finger came down: nothing was meant to happen
@@ -1539,6 +1556,7 @@ function props() {
     <label>Size <input id="pSize" type="number" data-k="size" min="4" max="300" step="0.5" value="${s.size}"></label>
     <button data-flip="b" aria-pressed="${!!(s.b || s.fat)}" title="Bold"><b>B</b></button><button data-flip="i" aria-pressed="${!!s.i}" title="Italic"><i>I</i></button>`;
   if (s?.color) h += `<label>Colour <input id="pColor" type="color" data-k="color" value="${s.color}"></label>`;
+  if (k === 'white') h += `<label><input id="pPaper" type="checkbox" data-paper ${s.paper ? 'checked' : ''}> Colour of the paper</label>`;
   if (s?.sw) h += `<label>Thickness <input id="pSw" type="number" data-k="sw" min="0.5" max="40" step="0.5" value="${s.sw}"></label>`;
   if (k === 'shape') h += `<label><input id="pFilled" type="checkbox" data-fill ${s.fill ? 'checked' : ''}> Fill</label>${s.fill ? `<input id="pFill" type="color" data-k="fill" value="${s.fill}" aria-label="Fill colour">` : ''}`;
   if (o?.t === 'img') h += `<button data-do="swap">${icon('image')}Replace</button><button data-do="crop">${icon('crop')}Crop</button><button data-do="turn">${icon('turn')}Rotate</button>`;
@@ -1573,11 +1591,19 @@ function setProp(k, v, done) {
     if (done) commit();
   }
   const def = style[kind(o ? o.t : tool)];
+  if (k === 'color' && kind(o ? o.t : tool) === 'white') { def.paper = false; if (o) o.paper = false; if ($('pPaper')) $('pPaper').checked = false; }
   if (def && !(o && o.cover)) { def[k] = v; if (k === 'font' && FONTS[v]) { def.b = FONTS[v].b; def.i = FONTS[v].i; } if (o?.t === 'text') Object.assign(def, {font: o.font, b: o.b, i: o.i, fat: o.fat || 0}); else if (k === 'b' || k === 'font') def.fat = 0; }
 }
 const readProp = e => e.target.type === 'number' ? clamp(+e.target.value || +e.target.min, +e.target.min, +e.target.max) : e.target.value;
 $('props').addEventListener('input', e => { if (e.target.dataset.k && e.target.type === 'color') setProp(e.target.dataset.k, readProp(e), false); });
 $('props').addEventListener('change', e => {
+  if ('paper' in e.target.dataset) {   // a white-out in the colour of the paper around it, or white
+    const [p, o] = selected(), on = e.target.checked;
+    style.white.paper = on; if (!on) style.white.color = '#ffffff';
+    if (o) { o.paper = on; o.color = on ? paperAt(V.get(p.id), p, o) : '#ffffff'; drawObjs(p); commit(); }
+    props();
+    return;
+  }
   if (e.target.dataset.k) { setProp(e.target.dataset.k, readProp(e), true); if (e.target.dataset.k === 'font') props(); }
   if ('fill' in e.target.dataset) { setProp('fill', e.target.checked ? '#ffffff' : '', true); props(); }
 });

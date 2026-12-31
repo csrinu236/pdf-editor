@@ -83,7 +83,7 @@ function rulesIn(ink, w, h, k) {   // long thin straight lines: {x0, y0, x1, y1,
   }).filter(Boolean);
 }
 
-/* A picture doesn't say which font it shows. The one whose words have the most similar proportions comes closest. */
+/* The font of text that can't be seen, from the proportions of its words. */
 function fitFont(items) {      // [{text, w, size}] -> {font, k}: size * k is the font's size
   const long = items.filter(q => [...q.text].length > 3), use = long.length > 3 ? long : items;
   let best = null;
@@ -94,8 +94,87 @@ function fitFont(items) {      // [{text, w, size}] -> {font, k}: size * k is th
   return best || {font: 'Times', k: 1};
 }
 
+/* How many times its font's size a row is high, to tell the size of short texts. */
+function growOf(rows) {
+  const items = rows.flatMap(r => r.words.map(w => ({r, text: w.text, w: w.x1 - w.x0}))), long = items.filter(q => [...q.text].length > 3);
+  return Math.exp(median((long.length > 3 ? long : items).map(q => Math.log(q.w / (textWidth({font: q.r.font, b: q.r.b, size: q.r.tall}, q.text) || 1)))));
+}
+
+/* Which font a line of a scan is in, and if it is bold. The font: its words are laid over the same words in each font. Bold: by how thick the
+   strokes are for letters of that height. Ink spreads on paper and in a blurred photo, by about the same distance everywhere on a page; so that is found first. */
+const LOOKS = ['Times', 'Helvetica', 'Courier'].flatMap(font => [false, true].map(b => ({font, b})));
+function looksOf(rows, ink, W) {   // sets font and b of each row; returns the rows, those that are partly bold divided
+  const GRID = 24, BIG = 80, c = document.createElement('canvas'), x = c.getContext('2d', {willReadFrequently: true}), shape = (at, [a, b, w, h], B) => {   // a word as a small grey picture, GRID high and B wide, from a function that gives its ink
+    const out = new Float32Array(B * GRID);
+    for (let j = 0; j < GRID; j++) for (let i = 0; i < B; i++) {
+      const x1 = (i + 1) * w / B, y1 = (j + 1) * h / GRID; let n = 0, all = 0;
+      for (let y = Math.floor(j * h / GRID); y < y1; y++) for (let q = Math.floor(i * w / B); q < x1; q++) { all++; n += at(a + q, b + y); }
+      out[j * B + i] = n / all;
+    }
+    return out;
+  };
+  const measure = (at, w, h) => {  // the box around a word's ink, and how thick its strokes are
+    let a = w, b = h, e = -1, f = -1, area = 0, rim = 0;
+    for (let y = 0; y < h; y++) for (let q = 0; q < w; q++) if (at(q, y)) {
+      if (q < a) a = q; if (q > e) e = q; if (y < b) b = y; if (y > f) f = y;
+      area++; rim += !at(q - 1, y) + !at(q + 1, y) + !at(q, y - 1) + !at(q, y + 1);
+    }
+    return e < 0 ? null : {box: [a, b, e - a + 1, f - b + 1], thick: 2 * area / rim};
+  };
+  c.height = 150;
+  const all = rows.map(r => {
+    const words = r.words.filter(w => [...w.text].length > 1 && !/[\u0900-\u0dff]/.test(w.text)).sort((a, b) => b.text.length - a.text.length).slice(0, 14), out = LOOKS.map(() => ({off: 0, thin: 0, size: 0})), single = new Map();
+    let weight = 0, thick = 0;
+    for (const w of words) {
+      const ww = w.x1 - w.x0, wh = w.y1 - w.y0, have = (q, y) => q < 0 || y < 0 || q >= ww || y >= wh ? 0 : ink[(w.y0 + y) * W + w.x0 + q] || 0, m = measure(have, ww, wh);
+      if (!m || m.box[3] < 5) continue;
+      const B = clamp(Math.round(GRID * m.box[2] / m.box[3]), 4, 400), mine = shape(have, m.box, B), n = w.text.length;
+      weight += n; thick += n * m.thick; single.set(w, {thick: m.thick, weight: n, looks: []});
+      LOOKS.forEach((look, i) => {
+        const width = Math.ceil(textWidth({...look, size: BIG}, w.text)) + 30;
+        c.width = width; x.font = cssFont(look, BIG); x.fontKerning = 'none'; x.fillText(w.text, 15, 100);
+        const d = x.getImageData(0, 0, width, 150).data, has = (q, y) => q < 0 || y < 0 || q >= width || y >= 150 ? 0 : d[(y * width + q) * 4 + 3] > 127 ? 1 : 0, u = measure(has, width, 150);
+        if (!u) return;
+        const other = shape(has, u.box, B), size = BIG * m.box[3] / u.box[3], o = out[i];
+        let bad = 0, sum = 0;
+        for (let v = 0; v < mine.length; v++) { bad += (mine[v] - other[v]) ** 2; sum += mine[v] ** 2 + other[v] ** 2; }
+        const off = bad / sum + .5 * Math.abs(Math.log(m.box[2] / m.box[3] * u.box[3] / u.box[2]));
+        single.get(w).looks[i] = {off, thin: u.thick / BIG * size, size};
+        o.off += n * off; o.thin += n * u.thick / BIG * size; o.size += n * size;
+      });
+    }
+    return weight > 3 ? {single, weight: Math.min(weight, 40), thick: thick / weight, looks: out.map(o => ({off: o.off / weight, thin: o.thin / weight, size: o.size / weight}))} : null;
+  });
+  const known = all.filter(Boolean), least = (q, i) => Math.min(q.looks[i * 2].off, q.looks[i * 2 + 1].off);
+  if (!known.length) return rows;
+  const main = [0, 1, 2].map(i => known.reduce((n, q) => n + q.weight * least(q, i), 0)).reduce((a, v, i, l) => v < l[a] ? i : a, 0);
+  const cost = (q, b, spread) => { const o = q.looks[main * 2 + b], gap = Math.max(.01, q.looks[main * 2 + 1].thin / q.looks[main * 2 + 1].size - q.looks[main * 2].thin / q.looks[main * 2].size); return Math.min(1.5, Math.abs(q.thick - o.thin - spread) / o.size / gap) + b * .15 + 1.5 * (o.off - least(q, main)); };
+  const parts = known.flatMap(q => [...q.single.values()]).filter(q => q.looks[main * 2] && q.looks[main * 2 + 1]);
+  let best = null;
+  for (let spread = -1.5; spread < 4; spread += .1) {
+    const v = parts.reduce((n, q) => n + q.weight * Math.min(cost(q, 0, spread), cost(q, 1, spread)), 0) / parts.reduce((n, q) => n + q.weight, 0) + .1 * Math.abs(spread - .4);
+    if (!best || v < best.v) best = {spread, v};
+  }
+  rows.forEach((r, n) => {
+    const q = all[n], own = q ? [0, 1, 2].reduce((a, i) => least(q, i) < least(q, a) ? i : a, main) : main;
+    r.font = LOOKS[2 * (q && least(q, own) < least(q, main) * .6 ? own : main)].font;   // another font than the page's only if it is clear
+    if (q) r.b = cost(q, 1, best.spread) < cost(q, 0, best.spread);
+  });
+  return rows.flatMap((r, n) => {  // 'Name: Somebody'
+    if (!all[n] || r.words.length < 2 || r.words.length > 14) return [r];
+    const runs = [];
+    for (const w of r.words) {
+      const q = all[n].single.get(w), diff = q?.looks[main * 2 + 1] && q.looks[main * 2] ? cost(q, 1, best.spread) - cost(q, 0, best.spread) : 0, b = Math.abs(diff) > .3 ? diff < 0 : null, last = runs.at(-1);   // null: can't tell, such as a single sign
+      if (!last || b != null && last.b != null && b !== last.b) runs.push({b, words: [w]}); else { last.words.push(w); last.b ??= b; }
+    }
+    if (runs.length < 2 || runs.length > 3 || runs.some(q => q.words.reduce((a, w) => a + w.text.length, 0) < 3)) return [r];
+    return runs.map(q => ({...r, words: q.words, b: q.b, x0: q.words[0].x0, x1: q.words.at(-1).x1, y: r.y + (q.words[0].x0 - r.x0) * r.tilt}));
+  });
+}
+
 async function readPage(p, worker) {
-  const scan = await scanOf(p), {c, x, k, back} = scan, ink = inkOf(scan), lines0 = rulesIn(ink, c.width, c.height, k), rows = [];
+  const scan = await scanOf(p), {c, x, k, back} = scan, ink = inkOf(scan), lines0 = rulesIn(ink, c.width, c.height, k);
+  let rows = [];
   for (const q of lines0) {    // table lines keep Tesseract from seeing the words next to them: it gets the picture without them
     const near = x.getImageData(clamp(Math.round((q.x0 + q.x1) / 2 + q.half + 4 * k), 0, c.width - 1), clamp(Math.round((q.y0 + q.y1) / 2 + q.half + 4 * k), 0, c.height - 1), 1, 1).data;
     x.strokeStyle = `rgb(${near[0]},${near[1]},${near[2]})`; x.lineWidth = q.half * 2 + k * .7; x.beginPath(); x.moveTo(q.x0, q.y0); x.lineTo(q.x1, q.y1); x.stroke();
@@ -113,16 +192,18 @@ async function readPage(p, worker) {
     }
   }
   await loadScripts(rows.flatMap(r => r.words.map(w => w.text)).join(''));
-  const {font, k: grow} = fitFont(rows.flatMap(r => r.words.map(w => ({text: w.text, w: w.x1 - w.x0, size: r.tall}))));
+  for (const r of rows) { r.font = 'Times'; r.b = null; }
+  rows = looksOf(rows, ink, c.width);
+  const grow = rows.length ? growOf(rows) : 1;
   for (const r of rows) {
     r.text = r.words.map(w => w.text).join(' ');
     r.w = r.x1 - r.x0;
-    const own = r.w / (textWidth({font, size: 1}, r.text) || 1);
+    const own = r.w / (textWidth({font: r.font, b: r.b, size: 1}, r.text) || 1);
     r.size = r.text.length > 11 ? own : clamp(own, r.tall * grow * .85, r.tall * grow * 1.15);
   }
   const big = rows.filter(r => r.text.length > 24);
   for (const r of rows) { const like = median(big.filter(q => Math.abs(q.tall / r.tall - 1) < .2 && Math.abs(q.size / r.size - 1) < .1).map(q => q.size)); if (like) r.size = like; }   // the same size for lines that are about as big
-  const lines = rows.map(r => { const [x, y] = back(r.x0, r.y), a = Math.atan(r.tilt) * 180 / Math.PI; return {x, y, r: (Math.abs(a) < .15 ? 0 : a) - p.rot, size: Math.round(r.size / k * 100) / 100, w: r.w / k, text: r.text, font, b: false, i: false, ocr: true}; });
+  const lines = rows.map(r => { const [x, y] = back(r.x0, r.y), a = Math.atan(r.tilt) * 180 / Math.PI; return {x, y, r: (Math.abs(a) < .15 ? 0 : a) - p.rot, size: Math.round(r.size / k * 100) / 100, w: r.w / k, text: r.text, font: r.font, b: !!r.b, i: false, ocr: true}; });
   boldIn(rows, lines, ink, c.width, k);
   const rules = lines0.map(q => {   // like the other rules: a box; and, as scans are never quite straight, the line itself: x, y, x, y, half its width
     const a = back(q.x0, q.y0), b = back(q.x1, q.y1), half = q.half / k, flat = Math.abs(a[0] - b[0]) > Math.abs(a[1] - b[1]), e = extent([a, b]), [px, py] = flat ? [0, half] : [half, 0];
@@ -133,7 +214,7 @@ async function readPage(p, worker) {
   for (const L of lines) for (const q of ['x', 'y', 'w', 'r']) L[q] = Math.round(L[q] * 100) / 100;
   return {id: uid(), lines, rules};
 }
-function boldIn(rows, lines, ink, W, k) {   // bold: clearly more ink than the page's other lines have, compared with the same words in the normal font
+function boldIn(rows, lines, ink, W, k) {   // for lines without Latin letters: bold has clearly more ink than the page's other lines, compared with the same words in the normal font
   const c = new OffscreenCanvas(1, 1), x = c.getContext('2d', {willReadFrequently: true}), more = rows.map((r, n) => {
     const top = Math.min(...r.words.map(w => w.y0)), low = Math.max(...r.words.map(w => w.y1)), size = lines[n].size * k;
     let have = 0, want = 0;
@@ -144,7 +225,7 @@ function boldIn(rows, lines, ink, W, k) {   // bold: clearly more ink than the p
     for (let i = 3; i < d.length; i += 4) if (d[i] > 127) want++;
     return want ? have / want : 1;
   }), usual = median(more.filter((v, n) => lines[n].text.length > 24).concat(more));
-  lines.forEach((L, n) => { L.b = more[n] > usual * 1.28 && L.text.length > 2; });
+  lines.forEach((L, n) => { if (rows[n].b == null) L.b = more[n] > usual * 1.28 && L.text.length > 2; });
 }
 
 async function writeRead(doc, pg, toPdf, p, fonts) {   // what was read goes over the picture as invisible text; not where it was changed or is under a white-out
