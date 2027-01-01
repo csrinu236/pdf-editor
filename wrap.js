@@ -184,7 +184,8 @@ function paraState(p, para) {
   for (const w of all) { first.push(words.length); if (w.items.length) words.push(...wordsOf(w.items)); else if (w.k < full && words.at(-1)?.end) words.push(Object.assign([], {gap: 1, end: true})); }
   first.push(words.length);
   const fresh = () => para.rows.map(w => w.n.map(n => { const q = textFor(p, n); return {q, s: base(q)[0], rise: at(v.lines[n].x, v.lines[n].y)[1] - w.t}; }));
-  const st = {p, v, para, all, row, words, first, fresh, was: fresh().map(wordsOf), mine: q => q.at?.[0] === para.id || para.rows.some(w => w.n.includes(q.line))}, size = para.rows[0].size;
+  const parked = para.rows.some(w => w.n.some(n => v.lines[n].parked));   // some of its originals have left the page: see down.js
+  const st = {p, v, para, parked, all, row, words, first, fresh, was: fresh().map(wordsOf), mine: q => q.at?.[0] === para.id || para.rows.some(w => w.n.includes(q.line))}, size = para.rows[0].size;
   st.room = k => (para.just ? para.right : para.limit ?? para.right) - row(k).s0;
   st.tight = Math.min(0, ...st.was.slice(0, para.just ? -1 : undefined).map((l, k) => l.length > 1 ? Math.max(-.12 * size, (para.rows[k].s1 - para.rows[k].s0 - natural(l)) / (l.length - 1)) : 0));   // how far this text squeezes its spaces
   st.fits = (list, k) => natural(list) + st.tight * (list.length - 1) <= st.room(k) + .5;
@@ -261,7 +262,7 @@ function rewrap(p, o, edited = [o]) {        // after an edit of o: divide the w
   if (!st || !st.all[from]?.items.some(i => i.q === o)) return -1;
   const {all, words, first, was, mine} = st;
 
-  if (flat(was.flat()) === flat(words)) {    // back to the original text: then show the original
+  if (flat(was.flat()) === flat(words) && !st.parked) {    // back to the original text: then show the original
     if (!p.objs.some(q => mine(q) && q.at) && p.objs.filter(mine).every(q => q.text === q.old)) return -1;
     p.objs = p.objs.filter(q => !mine(q));
     return 0;
@@ -285,7 +286,7 @@ function bumps(p, o) {         // does a paragraph that got longer run into some
   const corner = [[0, 0], [p.w, p.h]].map(q => at(...q)[1]), bottom = Math.max(...corner);
   return boxes.some(a => a[3] > bottom - 6
     || p.objs.some(q => q.t === 'text' && q.text.trim() && q.at?.[0] !== para.id && !mine.has(q.line) && Math.abs(q.r - para.r) < 1 && (([s, t]) => hits(a, s, t + q.size * .2, s + textWidth(q, q.text.split('\n')[0]), t + baseline(q) * q.size))(at(q.x, q.y)))   // changed or added text
-    || v.lines.some((L, n) => { const [s, t] = at(L.x, L.y); return !mine.has(n) && !moved.has(n) && hits(a, s, t - L.size * .7, s + L.w, t); })
+    || v.lines.some((L, n) => { const [s, t] = at(L.x, L.y); return !L.parked && !mine.has(n) && !moved.has(n) && hits(a, s, t - L.size * .7, s + L.w, t); })
     || v.rules.some(m => { const q = at(m[0], m[1]), w = at(m[2], m[3]); return hits(a, Math.min(q[0], w[0]), Math.min(q[1], w[1]), Math.max(q[0], w[0]), Math.max(q[1], w[1])); })
     || v.pics?.some((m, n) => { const [s, t] = at(m.x, m.y); return !p.objs.some(q => q.pic === n) && Math.abs(m.r - para.r) < 1 && hits(a, s, t, s + m.w, t + m.h); }));
 }

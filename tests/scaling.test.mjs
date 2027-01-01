@@ -11,6 +11,7 @@ describe('display scaling', {concurrency: 3}, () => { for (const scale of [1, 1.
     const area = async () => { await c.run(() => { view.scrollTop = 0; }); await sleep(120); const s = await c.box('#pages .sheet'), v = await c.box('#view'); return c.look({x: s.x + 60, y: s.y + 60, width: s.w - 120, height: v.y + v.h - s.y - 80}); };
     const full = (await area()).dark;
     await c.run(async () => { const p = S.pages[0], n = V.get(p.id).lines.length; for (let i = 0; i < n; i++) { await editLine(p, i); editing.o.text = ''; finish(); } });
+    await sleep(150); await c.run(() => unask());   // the offer to move the rest up is dark too
     const left = await area();
     // the underlines and the table's borders are meant to stay
     const rules = await c.run(() => V.get(S.pages[0].id).rules.reduce((n, r) => n + Math.max(r[2] - r[0], r[3] - r[1]) * Math.max(1, Math.min(r[2] - r[0], r[3] - r[1]) * z * devicePixelRatio + 1) * z * devicePixelRatio, 0));

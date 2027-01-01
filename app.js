@@ -112,6 +112,7 @@ function toast(msg, label, act) {   // with a label, there is a button that does
   clearTimeout(toastTimer);
   toastTimer = setTimeout(hide, label ? 20000 : 5000);
 }
+const unask = () => $('toast').classList.contains('asks') && $('toast').classList.remove('show', 'asks');   // what the button would do no longer fits
 
 const page = id => S.pages.find(p => p.id === id);
 function selected() {
@@ -135,6 +136,7 @@ function commit() {
 function travel(step) {
   finish();
   if (!hist[hi + step]) return;
+  unask();
   hi += step;
   S.pages = JSON.parse(hist[hi]);
   sel = null;
@@ -275,7 +277,7 @@ async function reattach() {    // load the fonts that restored text uses, and ch
     if (p.src < 0 || !p.objs.length) continue;
     const lines = await linesFor(p);
     for (const o of p.objs) if (o.line != null && lines[o.line]?.text !== o.old) {   // the lines are numbered differently now
-      const c = o.cover.parts[0], near = L => Math.hypot(L.x - c.x, L.y - c.y - L.size);
+      const c = o.cover.parts[0] || {x: o.x, y: o.y}, near = L => Math.hypot(L.x - c.x, L.y - c.y - L.size);
       const n = lines.map((L, n) => [near(L), n]).filter(([d, n]) => lines[n].text === o.old && d < lines[n].size * 2).sort((a, b) => a[0] - b[0])[0]?.[1];
       o.line = n ?? null;
       o.after = [];
@@ -345,6 +347,7 @@ async function openBlank() {
 }
 
 function begin() {
+  unask();
   $('start').hidden = true;
   $('app').hidden = false;
   V.clear(); T.clear(); movedPages.clear();
@@ -653,7 +656,7 @@ async function findLines(pg, lib, idx = pg.pageNumber - 1) {   // idx: where thi
     return false;
   });
   for (const [L, list] of letters) if (list.some(q => q.fat)) out.splice(out.indexOf(L), 1, ...thickParts(L, list));
-  if (hidden.length) { const {font, k} = fitFont(hidden); for (const L of hidden) { L.font = font; L.size *= clamp(k, .7, 1.4); } }   // invisible text over a scan: its font says nothing, and often has no visible letters
+  if (hidden.length) { const {font, k} = fitFont(hidden); for (const L of hidden) { L.font = font; L.size *= clamp(k, .7, 1.4); L.veiled = true; } }   // invisible text over a scan: its font says nothing, and often has no visible letters
   for (const L of out) L.own = hidden.includes(L) ? '' : await ownFont(pg, lib, idx, L.fontName, L.font, L.b, L.i);
   lineCache.set(pg, out);
   return out;
@@ -678,7 +681,7 @@ function drawLines(p) {
     return d;
   }).filter(Boolean);
   v.linesEl.replaceChildren(...photos, ...v.lines.map((L, n) => {
-    if (used.has(n)) return '';
+    if (used.has(n) || L.parked) return '';
     const d = document.createElement('div'), b = lineBox(L);
     d.className = 'line';
     d.dataset.n = n;
@@ -1141,7 +1144,7 @@ const lacking = o => FONTS[o.font] ? [...new Set(o.text)].filter(c => /\S/.test(
 
 function textFor(p, n) {       // the text object that stands in for line n of a page
   const v = V.get(p.id), L = v.lines[n], [flat, ink] = sample(v, p, lineBox(L)), bg = L.ocr ? paperAt(v, p, lineBox(L)) : flat, shade = L.ocr && shadeOf(v, p, lineBox(L));
-  const o = {id: uid(), t: 'text', line: n, r: L.r, text: L.text, size: L.size, font: L.own || L.font, b: L.b, i: L.i, ...(L.fat > .005 && {fat: Math.round(Math.min(L.fat, .08) * 1e4) / 1e4}), color: ink, cover: patch(v, p, L, v.rules, bg)};
+  const o = {id: uid(), t: 'text', line: n, r: L.r, text: L.text, size: L.size, font: L.own || L.font, b: L.b, i: L.i, ...(L.fat > .005 && {fat: Math.round(Math.min(L.fat, .08) * 1e4) / 1e4}), color: ink, cover: L.parked ? {r: L.r, color: bg, parts: []} : patch(v, p, L, v.rules, bg), ...(L.parked && {parked: true})};
   if (shade) { const {x, y, w, h} = lineBox(L); o.cover.shade = {x, y, w, h, s: shade}; }
   if (L.own) {                 // same font, same size; spread the words as they were (justified text)
     o.own = L.own;
@@ -1297,7 +1300,7 @@ function select(id) {
   props();
 }
 function tidy(objs) {          // without empty text, and originals that are as they were: the page itself shows those
-  const kept = objs.filter(o => o.cover ? o.on || look(o) !== o.was : o.t !== 'text' || o.text.trim());
+  const kept = objs.filter(o => o.cover ? o.on || o.parked || look(o) !== o.was : o.t !== 'text' || o.text.trim());
   return kept.filter(o => !o.on || look(o) !== o.was || kept.some(q => q.id === o.on));
 }
 function finish() {            // end text editing, drop objects that came to nothing, deselect
@@ -1365,22 +1368,25 @@ function tellFont(o) {         // say, once, if changed text can't be in its own
 function wrap(p, o) {          // fit an edited line into its paragraph
   const more = rewrap(p, o);
   if (sel === o.id && (!o.text || !p.objs.includes(o))) sel = null;
-  if (more > 0) tellRoom(p, o, more, bumps(p, o));
+  if (more > 0) askRoom(p, o, more);
   if (more > 0 && bumps(p, o)) return;
   if (o.cover && look(o) !== o.was && overCell(p, o)) toast('This is now wider than its table cell. Make the text smaller to fit.');
   else if (o.cover && look(o) !== o.was && tooLong(p, o)) toast('This line is now too long for the page. Make the text smaller, or press Enter to continue on a new line.');
+  else if (more <= 0) askRoom(p, o);
 }
 function removeSel() {
+  let asked = null;
   stopEdit();
   const [p, o] = selected();
   if (!o) return;
   if (o.t === 'img' && o.cover) o.t = 'gone';   // the original stays covered
-  else if (o.cover) { o.text = ''; flow(p, o); }
+  else if (o.cover) { o.text = ''; flow(p, o); asked = o; }
   else p.objs.splice(p.objs.indexOf(o), 1);
   sel = null;
   drawObjs(p);
   commit();
   props();
+  if (asked) askRoom(p, asked);
 }
 function addObj(p, o) {
   finish();
@@ -2081,7 +2087,7 @@ async function cleanOut(doc, node, p) {   // returns the ids of the objects whos
   const olds = p.objs.filter(o => o.cover && o.line != null).map(o => lines[o.line]), whites = p.objs.filter(o => o.t === 'white'), photos = p.objs.filter(o => o.cover && o.pic != null);
   const veiled = new Set();    // lines with invisible text: what one sees there is a picture, and that stays
   const shows = lettersOf(await pg.getOperatorList(), start, name => { try { return pg.commonObjs.get(name); } catch { return null; } }, (font, at, mid, unseen) =>
-    olds.some(L => { if (L.ocr) return false; const [x, y] = rot(at[0] - L.x, at[1] - L.y, -L.r), hit = font === L.fontName && Math.abs(y) < L.size * .2 && x > -L.size * .1 && x < L.w - L.size * .01; if (hit && unseen) veiled.add(L); return hit; })
+    olds.some(L => { if (L.ocr || L.parked) return false; const [x, y] = rot(at[0] - L.x, at[1] - L.y, -L.r), hit = font === L.fontName && Math.abs(y) < L.size * .2 && x > -L.size * .1 && x < L.w - L.size * .01; if (hit && unseen) veiled.add(L); return hit; })
     || whites.some(o => { const [x, y] = rot(mid[0] - o.x, mid[1] - o.y, -o.r); return x > 0 && y > 0 && x < o.w && y < o.h; }));
   const moved = photos.map(o => pics[o.pic]), spots = spotsOf(p, lines, veiled, marks), swaps = new Map();
   for (const s of spots) for (const l of s.layers) if (!swaps.has(l) && !moved.some(q => q.m === l.m)) swaps.set(l, {...l, ref: doc.context.nextRef()});

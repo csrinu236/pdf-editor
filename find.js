@@ -24,7 +24,7 @@ async function runsOf(p) {     // the text of a page as it is now: a list of {id
       for (let k = 0; k < count; k++) {
         const row = (para.rows[k]?.n || []).flatMap(n => {
           const o = p.objs.find(o => o.line === n), L = lines[n];
-          return o ? o.text ? {o, text: o.text, s: at(o), w: textWidth(o, o.text), size: o.size} : [] : {n, L, text: L.text, s: rot(L.x, L.y, -para.r)[0], w: L.w, size: L.size};
+          return o ? o.text ? {o, text: o.text, s: at(o), w: textWidth(o, o.text), size: o.size} : [] : L.parked ? [] : {n, L, text: L.text, s: rot(L.x, L.y, -para.r)[0], w: L.w, size: L.size};
         });
         for (const o of own) if (o.at?.[0] === para.id && o.at[1] === k) row.push({o, text: o.text, s: at(o), w: textWidth(o, o.text), size: o.size});
         row.sort((a, b) => a.s - b.s);

@@ -228,7 +228,7 @@ function settlePara(M) {       // put the rows on the page as objects, and show 
   const {st, p, rows} = M, held = M.held.map(q => JSON.parse(q)), of = q => held.find(h => h.id === q.id);
   p.objs = p.objs.filter(q => !st.mine(q));
   const at = M.at ??= p.objs.length, after = p.objs.splice(at), was = flat(st.was.flat()), now = M.words ? flat(M.words) : null;
-  if (now === was) for (const q of M.fresh.flat().map(i => i.q)) p.objs.push(q);
+  if (now === was && !st.parked) for (const q of M.fresh.flat().map(i => i.q)) p.objs.push(q);
   else {
     let by = null;
     const n = Math.max(rows.length, st.all.length);
@@ -285,7 +285,7 @@ function closePara() {
   if (V.get(p.id) !== st.v) return;   // another file is open by now
   const run = M.rows.flatMap(r => r.runs), more = M.rows.length - st.para.rows.length, changed = p.objs.filter(q => st.mine(q) && q.text.trim() && (!q.cover || look(q) !== q.was));
   for (const q of changed) tellFont(q);
-  if (more > 0 && changed.length) { const hits = bumps(p, changed[0]); if (hits || M.past.length) tellRoom(p, changed[0], more, hits); }
+  tellRoom(p, st.para.id, more, more > 0 && !!changed.length && bumps(p, changed[0]), !!M.past.length);
   if (!p.objs.some(q => q.id === sel) || !run.length) sel = null;
   drawObjs(p);
   drawThumb(p);
