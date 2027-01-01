@@ -18,6 +18,8 @@ export const sleep = ms => new Promise(r => setTimeout(r, ms));
 export async function launch({scale = 1, size = '1366,900', url = EDITOR, profile, flags = []} = {}) {
   if (!CHROME) throw Error('No Chrome found. Set CHROME=/path/to/chrome');
   const own = !profile, dir = profile || fs.mkdtempSync(path.join(os.tmpdir(), 'pdf-editor-test-'));
+  if (process.platform === 'darwin') flags = ['--hide-scrollbars', ...flags];   // they float over the page for a moment after scrolling, and take clicks
+  if (process.platform === 'darwin') size = size.replace(/\d+$/, h => +h + 87);   // on a Mac, the page gets what the window's bars leave, also without a window
   const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--disable-background-timer-throttling', `--window-size=${size}`, `--force-device-scale-factor=${scale}`, ...flags, 'about:blank'], {stdio: ['ignore', 'ignore', 'pipe'], detached: true});
   process.once('exit', () => { try { process.kill(-proc.pid, 'SIGKILL'); if (own) fs.rmSync(dir, {recursive: true, force: true, maxRetries: 10}); } catch { /* closed already */ } });   // also after a crash
   const ws = await new Promise((ok, no) => {

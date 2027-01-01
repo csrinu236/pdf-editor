@@ -83,7 +83,7 @@ To run the tests, you need Node 22 and Chrome:
 npm test
 ```
 
-The expected results were made on Linux. On a Mac, some tests currently fail, partly because the fonts there are slightly wider.
+They pass on Linux and on a Mac.
 
 ## Built with
 

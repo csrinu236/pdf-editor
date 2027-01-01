@@ -1113,7 +1113,7 @@ function settle(o) {           // browsers round a font's height to whole pixels
   return probes.get(key);
 }
 mctx.textRendering = 'geometricPrecision';   // exact letter widths, not rounded to whole pixels
-const drawnWidth = (o, s) => { mctx.font = cssFont(o, 100); mctx.fontKerning = 'none'; return mctx.measureText(s).width / 100; };   // in font sizes
+const drawnWidth = (o, s) => { mctx.font = cssFont(o, 100); mctx.fontKerning = 'none'; return s.split(/(?<=f)/).reduce((w, t) => w + mctx.measureText(t).width, 0) / 100; };   // in font sizes. A canvas can't be told not to join ffi into one letter, as Times does on a Mac: so nothing is measured together with an f before it
 const glyphWidth = (F, c) => (F.widths[F.enc.get(c)] ?? F.dw) / 1000;
 const spaceWidth = (o, F) => F.sp ?? drawnWidth(o, ' ');
 function textWidth(o, s) {     // in the PDF's own font, by the widths that the PDF gives; ws and cs are its word and letter spacing

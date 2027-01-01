@@ -87,7 +87,7 @@ test('a paragraph can become longer; a warning comes when it runs into something
   await b.run(async () => { $('toast').textContent = ''; goTo(S.pages[1].id); });
   await b.until(() => V.get(S.pages[1].id).pics);
   await b.line('for the record', 1); await b.key('End'); await b.type(' It is kept for as long as the law wants it to be kept, and for some years more than that.'); await b.key('Escape'); await b.key('Escape');
-  assert.equal(await b.run(() => $('toast').textContent), '');
+  assert.doesNotMatch(await b.run(() => $('toast').textContent), /longer|runs into/);   // it may say that the font has no I
   assert.ok((await b.result())[1].text.endsWith('for some years more than that.'));
   quiet();
 });

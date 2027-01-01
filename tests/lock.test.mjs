@@ -44,7 +44,7 @@ test('a PDF that needs a password to open: asked, wrong, right, edited, and lock
 });
 
 test('locked against changes: only with the password that allows them', async () => {
-  await b.open('deed');
+  await b.open('deed'); await b.run(() => $('toast').classList.remove('show'));   // what the test before had to say
   await lock('--encrypt', '', 'the author', '256', '--modify=none', '--');
   await b.until(() => $('passDlg').open);
   assert.deepEqual(await asked(), [true, true, false]);
