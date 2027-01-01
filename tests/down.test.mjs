@@ -55,9 +55,11 @@ const setup = () => {
       const p = d.addPage([595, 842]), rows = ['the office is open on all days of the week from ten in the morning and', 'every person has to bring the original papers with one copy of each of', 'them before the date'].map((t, i) => `1 0 0 1 60 ${750 - i * 15} Tm (${t}) Tj`).join(' ');
       p.node.set(PDFName.of('Resources'), d.context.obj({Font: {F: n.ref}})); p.node.set(PDFName.of('Contents'), d.context.register(d.context.stream(`BT /F 12 Tf ${rows} ET q 50 0 500 708 re W n BT /F 12 Tf 60 696 Td (Right below it) Tj 0 -40 Td (More of it) Tj ET Q`)));
     },
-    async unseen(d, n, h, L) {   // a picture of text with its letters, not to be seen, over it
-      const p = d.addPage([595, 842]), code = ['BT /F 12 Tf 3 Tr']; words.length && [0, 1, 2, 3].forEach(i => code.push(`1 0 0 1 60 ${700 - i * 15 - (i > 2 ? 20 : 0)} Tm (the office is open on all days of the week from ten in the ${i}) Tj`));
-      p.node.set(PDFName.of('Resources'), d.context.obj({Font: {F: n.ref}})); p.node.set(PDFName.of('Contents'), d.context.register(d.context.stream(code.join('\n') + ' ET')));
+    async unseen(d, n) {   // a picture of text with its letters, not to be seen, over it
+      const p = d.addPage([595, 842]), c = document.createElement('canvas'), code = ['BT /F 12 Tf 3 Tr']; c.width = 595; c.height = 842; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 595, 842); g.fillStyle = '#000';
+      for (let i = 0; i < 4; i++) { const y = 700 - i * 15 - (i > 2 ? 20 : 0), t = `the office is open on all days of the week from ten in the ${i}`; g.fillText(t, 60, 842 - y); code.push(`1 0 0 1 60 ${y} Tm (${t}) Tj`); }
+      p.drawImage(await d.embedPng(c.toDataURL('image/png')), {x: 0, y: 0, width: 595, height: 842}); p.node.newFontDictionary('F', n.ref);
+      p.node.addContentStream(d.context.register(d.context.stream(code.join('\n') + ' ET')));
     },
     async full(d, n) { const p = d.addPage([595, 842]); for (let i = 0; i < 11; i++) fill(p, n, 60, 815 - i * 75, 475, 5, 12, 15, i * 3); }
   };
@@ -240,4 +242,15 @@ test('work saved by the version before: a page with a move without end and gap g
   const o = await b.box('#pages .o.text'); await b.click(o.cx, o.cy); await b.until(() => editing?.para); await b.run(n => { editing.para.caret = [0, n]; putCaret(editing.para); }, MORE.length * 2); await b.key('Delete'); await b.key('Escape'); await b.key('Escape'); await sleep(120);
   assert.match(await says(), /2 lines shorter\.Move the rest up$/); await up(); assert.deepEqual(await at('Right below', 'Name', 'Page 1'), was);
   quiet();
+});
+
+test('the button comes however one leaves the paragraph: also by a click into another line, on a page that takes a while', async () => {
+  await b.run(() => { const real = roomFor; window.roomFor = async (...a) => { await new Promise(r => setTimeout(r, 200)); return real(...a); }; window.t_real = real; });
+  const write = async text => { await b.line('the office is', 0, {caret: true}); await b.run(() => { editing.para.caret = [0, 0]; putCaret(editing.para); }); if (text) await b.type(text); else { await b.run(() => { const M = editing.para; M.caret = [M.rows[1].from, M.rows[2].from]; putCaret(M); }); await b.key('Delete'); } };
+  for (const [text, label, by] of [[MORE, 'down', 15], ['', 'up', -15]]) {
+    await open('letter'); const was = await at('Name'); await write(text); await b.line('Sample Person'); await sleep(450);
+    assert.ok(await b.run(() => editing?.o.text === 'Sample Person'), 'the other line is open'); assert.ok(await offered(), 'it is asked'); assert.match(await says(), RegExp(`Move the rest ${label}$`));
+    await up(); assert.deepEqual(await at('Name'), [was[0] + by]);
+  }
+  await b.run(() => { window.roomFor = t_real; }); quiet();
 });

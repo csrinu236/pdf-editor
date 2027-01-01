@@ -36,10 +36,11 @@ function downPath(moves, pts, straight, clip) {   // or the points of a drawing.
 
 async function roomFor(p, id) {   // for the paragraph with this id: {move}, or {why} if it can't be done; null if there is nothing to do
   const v = V.get(p.id);
-  if (p.src < 0 || p.ocr || !v?.lines || !v.rules || v.lines.filter(L => L.veiled).length > v.lines.length / 2) return {why: 'scan'};
+  if (p.src < 0 || p.ocr || !v?.lines || !v.rules) return {why: 'scan'};
   const marks = await marksFor(p), paras = parasOf(v.lines, v.rules, p), para = paras.find(q => q.id === id), obj = new Map(p.objs.filter(q => q.line != null).map(q => [q.line, q]));
   if (!para) return null;
   if (para.r) return {why: 'turned'};
+  if (para.rows.some(w => w.n.some(n => v.lines[n].veiled)) && marks.layers.some(l => { const w = para.rows[0]; return holds(l.box, [w.s0, w.t - w.size * .3, w.s0 + 1, w.t]); })) return {why: 'scan'};   // what one sees is a picture
   const filled = w => w.n.some(n => obj.has(n) ? !!obj.get(n).text?.trim() : !v.lines[n].parked), empty = w => !filled(w) && w.n.some(n => !v.lines[n].parked), bare = o => o.y + baseline(o) * o.size;
   let {rows} = para, key = id;
   if (para.fixed || rows.some(w => w.align)) {   // centred lines are changed one by one: then an empty one can be in the middle
@@ -82,8 +83,7 @@ async function roomFor(p, id) {   // for the paragraph with this id: {move}, or 
   const erased = gone.map(w => [w.s0, w.t, w.s1, w.size]), lost = new Set(gone.flatMap(w => w.n)), edge = Math.max(end + size * .05, zone ? zone[1] - size * .2 : 0);
   const shrinks = now < end - 1 ? items.filter(q => q.kind === 'rule' && q.b[3] - q.b[1] > 3 && q.b[2] - q.b[0] > 3 && grows([x0, top, x1, Math.min(edge, q.b[3] - .1)], q.b)).map(q => q.b[3]) : [];   // a box around it gets shorter: what ends it comes next
   const near = [...items.filter(q => q.b[0] < x1 && q.b[2] > x0 && !q.turned && !wiped(erased, q.b)).map(q => q.b[1]), ...shrinks].filter(t => t > edge), others = items.filter(q => !q.turned && q.b[1] > edge).map(q => q.b[1]);
-  if (!near.length && !others.length) return null;
-  const next = near.length ? Math.min(...near) : Math.min(...others);   // the top of what comes after it
+  const next = near.length ? Math.min(...near) : others.length ? Math.min(...others) : end + under;   // the top of what comes after it
   let row = null, space = had ? had.gap : next - Math.max(end + under, zone ? zone[1] : 0), want = now + under + Math.min(space, gapIn);
   if (none) {                  // all of it is gone: what comes next keeps the larger of the two spaces there were. An empty table row goes as a whole
     if (!zone) return null;
@@ -355,7 +355,7 @@ async function makeRoom(pid, id) {
 const noRoom = why => ({full: 'There is no empty space left on this page to move the rest down.', scan: "The text of a scan can't be moved down.", turned: "Text at an angle can't make room.", columns: "What is below is in several columns, and can't be moved down together."}[why] || "This page is put together in a way that its parts can't be moved.") + ' Shorten the paragraph, or make the text smaller.';
 async function tellRoom(p, id, more, hits, changed = true) {   // after a change of a paragraph: offer to move what is below it. hits: it runs into that
   const plan = await roomFor(p, id).catch(e => { console.warn(e); return null; }), up = plan?.move?.d < 0, n = plan?.lines || more;
-  if (page(p.id) !== p || (!changed && !hits) || editing?.p === p) return;
+  if (page(p.id) !== p || (!changed && !hits)) return;
   const long = `This paragraph is now ${n > 1 ? n + ' lines' : 'a line'} longer${hits || plan?.hits ? ' and runs into what is below it' : ''}.`, go = () => makeRoom(p.id, id);
   if (up) toast(plan.none ? 'This leaves an empty space.' : `This paragraph is now ${n > 1 ? n + ' lines' : 'a line'} shorter.`, 'Move the rest up', go);
   else if (plan?.move && (hits || plan.close)) toast(long, 'Move the rest down', go);
