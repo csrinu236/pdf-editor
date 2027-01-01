@@ -1,0 +1,11 @@
+# Only the editor itself goes online, not the tests and tools. There is nothing to build: the files are copied as they are
+[build]
+  command = "mkdir -p site && cp *.html *.css *.svg *.webmanifest *.js site/ && cp -R lib site/"
+  publish = "site"
+
+# The browser asks each time whether there is a newer version
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Cache-Control = "no-cache"
+    X-Content-Type-Options = "nosniff"
