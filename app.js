@@ -1034,10 +1034,9 @@ function carry(list, a, o) {   // move captions as their photo went from a to o
 
 /* The patch that hides a line: as tall as its letters need, ending in the gap to the lines above and below,
    and cut out around ruled lines. s runs along the line, t across it, both from the start of its baseline. */
-function patch(v, p, L, rules, color, shade) {
+function patch(v, p, L, rules, color) {
   const z = L.size, k = v.canvas.width / p.w, bg = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
   const local = (x, y) => rot(x - L.x, y - L.y, -L.r), tall = t => /[\u0300-\u036f]/.test(t.normalize('NFD')) ? .88 : .68;
-  const tones = shade && (c => c.getContext('2d').getImageData(0, c.height >> 1, c.width, 1).data)(shadeCanvas(shade, [0, 0, 1, 1], L.w, z)), tone = s => { if (!tones) return bg; const i = clamp(Math.floor(s / L.w * tones.length / 4), 0, tones.length / 4 - 1) * 4; return tones.slice(i, i + 3); };   // the paper, which can be darker at one end
   let s0 = -z * .04, s1 = L.w + z * .04, t0 = -z * UP, t1 = z * LOW;
 
   const m = z + 6, at = [[s0 - m, t0 - m], [s1 + m, t0 - m], [s0 - m, t1 + m], [s1 + m, t1 + m]].map(q => { const [x, y] = rot(...q, L.r); return [(L.x + x) * k, (L.y + y) * k]; });
@@ -1046,9 +1045,7 @@ function patch(v, p, L, rules, color, shade) {
   const d = v.canvas.getContext('2d').getImageData(x0, y0, w, h).data, ca = Math.cos(L.r * Math.PI / 180), sa = Math.sin(L.r * Math.PI / 180);
   const inked = (s, t) => {    // is there something other than background here? null outside the page
     const x = Math.floor((L.x + s * ca - t * sa) * k) - x0, y = Math.floor((L.y + s * sa + t * ca) * k) - y0, i = (y * w + x) * 4;
-    if (x < 0 || y < 0 || x >= w || y >= h) return null;
-    const q = tone(s);
-    return Math.abs(d[i] - q[0]) + Math.abs(d[i + 1] - q[1]) + Math.abs(d[i + 2] - q[2]) > 40;
+    return x < 0 || y < 0 || x >= w || y >= h ? null : Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 40;
   };
   const row = t => { let n = 0; for (let s = s0; s <= s1; s += 1 / k) if (inked(s, t)) n++; return n; };
   const gap = (from, to) => {  // the middle of the first empty stretch on the way from one height to another
@@ -1144,7 +1141,7 @@ const lacking = o => FONTS[o.font] ? [...new Set(o.text)].filter(c => /\S/.test(
 
 function textFor(p, n) {       // the text object that stands in for line n of a page
   const v = V.get(p.id), L = v.lines[n], [flat, ink] = sample(v, p, lineBox(L)), bg = L.ocr ? paperAt(v, p, lineBox(L)) : flat, shade = L.ocr && shadeOf(v, p, lineBox(L));
-  const o = {id: uid(), t: 'text', line: n, r: L.r, text: L.text, size: L.size, font: L.own || L.font, b: L.b, i: L.i, ...(L.fat > .005 && {fat: Math.round(Math.min(L.fat, .08) * 1e4) / 1e4}), color: ink, cover: patch(v, p, L, v.rules, bg, shade)};
+  const o = {id: uid(), t: 'text', line: n, r: L.r, text: L.text, size: L.size, font: L.own || L.font, b: L.b, i: L.i, ...(L.fat > .005 && {fat: Math.round(Math.min(L.fat, .08) * 1e4) / 1e4}), color: ink, cover: patch(v, p, L, v.rules, bg)};
   if (shade) { const {x, y, w, h} = lineBox(L); o.cover.shade = {x, y, w, h, s: shade}; }
   if (L.own) {                 // same font, same size; spread the words as they were (justified text)
     o.own = L.own;

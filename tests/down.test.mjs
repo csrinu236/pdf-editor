@@ -26,6 +26,20 @@ const setup = () => {
       p.drawSvgPath(round(535, 782), {x: 30, y: 812, borderColor: L.rgb(0, 0, 0), borderWidth: 2}); p.drawSvgPath('M40 0 C60 0 80 20 80 40 C80 60 60 80 40 80 C20 80 0 60 0 40 C0 20 20 0 40 0 Z M20 20 L60 60', {x: 450, y: 740, borderColor: L.rgb(0, 0, 1), borderWidth: 3});
       p.drawRectangle({x: 60, y: 640, width: 350, height: 110, color: L.rgb(.9, .95, 1), opacity: .5}); fill(p, n, 70, 725, 320, 3, 12, 15); p.drawText('More in the box', {x: 70, y: 660, size: 12, font: n}); fill(p, n, 70, 600, 440, 6, 12, 15, 8);
     },
+    async raw(d, n, h, L) {      // the other ways to write text: several pieces after one position, line commands, spacing, a form in a form, a picture in the code
+      const p = d.addPage([595, 842]), code = s => d.context.register(d.context.stream(s)), form = (s, more) => d.context.register(d.context.stream(s, {Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 300, 40], Resources: {Font: {F: n.ref}, ...more}}));
+      const inner = form('BT /F 12 Tf 10 8 Td (Inside two) Tj ( forms) Tj ET 0 0 100 2 re f'), outer = form('q 1 0 0 1 20 10 cm /In Do Q', {XObject: {In: inner}});
+      p.node.set(PDFName.of('Resources'), d.context.obj({Font: {F: n.ref, H: h.ref}, XObject: {Out: outer}}));
+      p.node.set(PDFName.of('Contents'), code(`BT /F 12 Tf 15 TL 60 750 Td (the office is open on all days of the week from ten in the) Tj (morning and every) ' (person has to bring papers) ' ET
+        q 60 690 100 1 re W* n 0 0 595 842 re f Q BT /F 12 Tf 60 670 Td (One ) Tj /H 12 Tf (two ) Tj /F 12 Tf [(th) -30 (ree)] TJ 15 TL T* (Next ) Tj (row) Tj 2 1 (wide words) " 0 Tw 0 Tc T* (plain) Tj 0 -40 Td (after) Tj 1 0 0 1 300 585 Tm (far) Tj ET
+        q .5 0 0 .5 60 520 cm /Out Do Q q 20 0 0 20 400 560 cm BI /W 2 /H 2 /BPC 8 /CS /G /F /AHx ID 00FF8000> EI Q
+        .5 w 300 500 m 320 540 360 540 380 500 c h B 60 100 m 60 480 l S`));
+    },
+    async across(d, n) {         // two columns, but each line of both is written in one go
+      const p = d.addPage([595, 842]), left = words.join(' ').match(/.{30,38}(?= )/g).slice(0, 4), right = [words, words, words].flat().join(' ').slice(20).match(/\S.{36,42}(?= )/g), code = [];
+      for (let i = 0; i < 8; i++) { const s = i === 2 ? 'of each' : left[i % 4].trim(), y = 750 - i * 12; code.push(`1 0 0 1 60 ${y} Tm (${s}) Tj [${-(250 - n.widthOfTextAtSize(s, 10)) * 100} (${right[i].trim()})] TJ`); }
+      p.node.set(PDFName.of('Resources'), d.context.obj({Font: {F: n.ref}})); p.node.set(PDFName.of('Contents'), d.context.register(d.context.stream(`BT /F 10 Tf ${code.join('\n')} ET`)));
+    },
     async full(d, n) { const p = d.addPage([595, 842]); for (let i = 0; i < 11; i++) fill(p, n, 60, 815 - i * 75, 475, 5, 12, 15, i * 3); }
   };
   window.t_give = async bytes => { savedState = S.pages.length ? stateNow() : ''; window.lastDoc = docs[0]; pickFresh = true; await openFiles([new File([bytes], 'v.pdf')], true); };
@@ -66,6 +80,7 @@ test('a paragraph gets a line longer: one click moves what is below it, but not 
   await b.click('#toast button'); await b.until(() => S.pages[0].down); await drawn();
   assert.deepEqual(await at('A LETTER', ...BELOW), was.map((y, i) => i && i < 4 ? y + 15 : y), 'what is below goes 15 points down; the title and the footer stay');
   const objs = await b.run(() => S.pages[0].objs.filter(o => o.t === 'hl' || o.text.includes('only')).map(o => [o.text || o.id, Math.round(o.y + (o.text ? baseline(o) * o.size : 0))])); assert.deepEqual(objs.sort(), [['123 sq ft only', 842 - 628 + 15], ['mark', 225], ['top', 50]]);
+  const c = await b.run(() => { const o = S.pages[0].objs.find(o => o.old === '123 sq ft'), q = o.cover.parts[0]; return [q.y, q.y + q.h]; }); assert.ok(c[0] < 220 && c[1] > 229 && c[1] < 236, 'the patch under the changed text went with it: ' + c);
   const file = async () => b.run(async () => { const pg = await (await openPdf({data: await build(false)})).getPage(1), an = await pg.getAnnotations(), t = await pg.getTextContent(); return {rects: an.map(a => [a.subtype, a.fieldValue || a.url, a.rect.map(Math.round)]), text: t.items.filter(i => i.str.trim()).map(i => [i.str, Math.round(842 - i.transform[5])]), rules: (await findMarks(pg)).rules.filter(r => r[2] - r[0] > 300).map(r => Math.round((r[1] + r[3]) / 2))}; });
   const f = await file();
   assert.deepEqual(f.rects.sort(), [['Link', 'https://example.com/', [60, 675, 140, 695]], ['Widget', 'me', [60, 565, 181, 586]]]);
@@ -104,6 +119,10 @@ test('columns, frames, drawings and a word across the page: dot by dot', async (
   r = await dots('the office is', 15, [[448, 100, 532, 200]]); assert.ok(r.bad < 40 && r.moved > 500, JSON.stringify(r));
   const word = await b.run(async () => Promise.all([sourceOf(S.pages[0]), [...movedPages.values()].at(-1).then(m => m.pg)].map(async pg => { const t = (await (await pg).getTextContent()).items.find(i => i.str.startsWith('DRAFT')); return t.transform.slice(4).map(Math.round); }))); assert.deepEqual(word[1], word[0]);
   const [box, edge] = await b.run(async () => { const p = S.pages[0], a = await marksOf(await sourceOf(p)); return [a.shapes.filter(s => s.rect).map(s => s.box.map(Math.round)), a.shapes.length]; }); assert.deepEqual(box, [[60, 92, 410, 202]]); assert.ok(edge > 2);
+  await open('raw');
+  r = await dots('the office is', 20); assert.ok(r.bad < 30 && r.moved > 500, JSON.stringify(r));
+  await open('across');
+  r = await dots('the office is', 12); assert.ok(r.bad < 30 && r.moved > 500 && r.parts === 1, JSON.stringify(r)); assert.ok(await b.run(async () => (await [...movedPages.values()].at(-1)) && parasOf(V.get(S.pages[0].id).lines, V.get(S.pages[0].id).rules, S.pages[0]).length > 2));
   for (const [file, text] of [['deed', 'occupation'], ['table', '']]) { await b.open(file); const t = text || await b.run(() => V.get(S.pages[0].id).lines[0].text); r = await dots(t, 14); assert.ok(r.why || r.bad < 40, file + JSON.stringify(r)); }
   quiet();
 });

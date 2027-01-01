@@ -42,7 +42,7 @@ test('a big white-out in uneven light is as bright as the paper everywhere, also
 
 test('a changed line in uneven light: the patch under it blends in from one end to the other', async () => {
   await b.run(() => t_photo()); await ready();
-  await b.run(async () => { const p = S.pages[0]; p.ocr = {id: 'x', lines: [{text: 'This is a photographed page with text on every line, and the paper is hard to see', x: 60, y: 360, r: 0, size: 13, w: textWidth({font: 'Times', size: 13}, 'This is a photographed page with text on every line, and the paper is hard to see'), font: 'Times', b: false, i: false, fontName: '', ocr: true}], rules: []}; await reread(p); commit(); });
+  await b.run(async () => { const p = S.pages[0]; const text = 'This is a photographed page with text on every line, and the paper is hard to see'; p.ocr = {id: 'x', lines: [360, 340, 380].map(y => ({text, x: 60, y, r: 0, size: 13, w: textWidth({font: 'Times', size: 13}, text), font: 'Times', b: false, i: false, fontName: '', ocr: true})), rules: []}; await reread(p); commit(); });
   await b.line('This is a photo'); await b.run(() => { const M = editing.para; if (M) M.caret = [0, M.chars.length]; }); await b.key('a', {ctrl: true}); await b.type('Short'); await b.key('Escape'); await b.key('Escape');
   const o = await b.run(() => { const o = S.pages[0].objs[0]; return [o.text, !!o.cover.shade, o.cover.parts.length, o.cover.parts[0]]; });
   assert.deepEqual(o.slice(0, 2), ['Short', true]); assert.ok(o[3].w > 405, JSON.stringify(o));
