@@ -6,6 +6,12 @@ import {launch, sleep} from './browser.mjs';
 let b;
 const phone = async (width, height) => { await b.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 2, mobile: true}); await b.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 5}); await sleep(150); };
 const touch = (type, ...at) => b.send('Input.dispatchTouchEvent', {type, touchPoints: at.map(([x, y], id) => ({x, y, id}))});
+// a finger that moves as soon as it is down. The times of its movements are given: a busy computer may hand them over later (late: by so much on purpose), and the page must not take that for a rest
+const swipe = async (x, y, dy, late = 0) => {
+  const t = Date.now() / 1000, send = (type, i) => b.send('Input.dispatchTouchEvent', {type, timestamp: t + i * .016, touchPoints: type === 'touchEnd' ? [] : [{x, y: y + dy * i / 12, id: 0}]});
+  await send('touchStart', 0); await sleep(late); for (let i = 1; i <= 12; i++) { await send('touchMove', i); await sleep(16); } await send('touchEnd', 13); await sleep(250); await rest();
+};
+const rest = async () => { for (let a = -1, c; a !== (c = await b.run(() => view.scrollTop)); a = c) await sleep(120); };   // the page glides on for a while
 const tap = async (x, y) => { await touch('touchStart', [x, y]); await touch('touchEnd'); await sleep(120); };
 const quiet = () => assert.deepEqual(b.errors.splice(0), []);
 before(async () => { b = await launch({size: '500,900'}); await phone(360, 740); });
@@ -32,10 +38,10 @@ test('everything fits on a narrow screen', async () => {
 test('scrolling with a finger that starts on text does not open the text', async () => {
   await b.open('deed');
   const [x, y] = await middle('#pages .line[data-n="8"]');
-  const at = await b.run((x, y) => !!document.elementFromPoint(x, y)?.closest('.line'), x, y);
-  assert.ok(at, 'the finger starts on text');
-  await touch('touchStart', [x, y]); for (let i = 1; i <= 12; i++) { await touch('touchMove', [x, y - i * 15]); await sleep(16); } await touch('touchEnd'); await sleep(250);
-  assert.deepEqual(await b.run(() => [!!editing, S.pages[0].objs.length, view.scrollTop > 100]), [false, 0, true]);
+  for (const late of [0, 450]) {
+    await b.run(() => { view.scrollTop = 0; }); await rest(); assert.ok(await b.run((x, y) => !!document.elementFromPoint(x, y)?.closest('.line'), x, y), 'the finger starts on text'); await swipe(x, y, -180, late);
+    assert.deepEqual(await b.run(() => [!!editing, S.pages[0].objs.length, view.scrollTop > 100, document.querySelectorAll('.held').length]), [false, 0, true, 0]);
+  }
   quiet();
 });
 

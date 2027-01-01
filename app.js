@@ -281,6 +281,7 @@ async function reattach() {    // load the fonts that restored text uses, and ch
       const n = lines.map((L, n) => [near(L), n]).filter(([d, n]) => lines[n].text === o.old && d < lines[n].size * 2).sort((a, b) => a[0] - b[0])[0]?.[1];
       o.line = n ?? null;
       o.after = [];
+      delete p.moved;
     }
   }
   await loadScripts(S.pages.flatMap(p => p.objs.map(o => o.text || '')).join(''));
@@ -1251,6 +1252,7 @@ function objEl(o, live) {
     e.textContent = o.text;
     space(e, o);
     if (!o.text) e.hidden = true;
+    if (ofPage(o)) e.classList.add('ofpage');
   } else if (o.t === 'hl' || o.t === 'white') s.background = o.shade ? shadeCss(shadeCanvas(o.shade, [0, 0, 1, 1], o.w, o.h)) : o.color;
   else if (o.t === 'img') { const i = new Image(); i.src = assets[o.key].url; i.alt = ''; i.draggable = false; e.append(i); }
   else if (isStroke(o)) {
@@ -1399,7 +1401,7 @@ function addObj(p, o) {
 function copyOf(o) {
   const c = JSON.parse(JSON.stringify(o));
   delete c.cover; delete c.was; delete c.line;
-  for (const k of ['pic', 'cap', 'on', 'at', 'by', 'align', 'before', 'after', 'shift', 'old', 'len', 'brk']) delete c[k];
+  for (const k of ['pic', 'cap', 'on', 'at', 'by', 'block', 'align', 'before', 'after', 'shift', 'old', 'len', 'brk']) delete c[k];
   c.id = uid(); c.x += 12; c.y += 12;
   return c;
 }
@@ -1432,15 +1434,17 @@ view.addEventListener('pointerdown', e => {
     let hd = e.target.closest('[data-h]');
     if (hd && !crop) { const far = h => { const q = h.getBoundingClientRect(); return Math.hypot(q.left + q.width / 2 - e.clientX, q.top + q.height / 2 - e.clientY); }; hd = [...oe.querySelectorAll('.h')].reduce((a, b) => far(b) < far(a) ? b : a); }   // for a finger their targets are bigger than they look, and overlap on a small box
     const pe = e.target.closest('.pic'), le = e.target.closest('.line') || (e.pointerType === 'touch' && !oe && !hd && !pe ? nearLine(sheet, e.clientX, e.clientY) : null);
+    const rest = oe && !hd && !crop && e.pointerType !== 'mouse' && sel !== oe.dataset.id && oe.classList.contains('ofpage');   // a finger on text: see hold
     if (hd || oe) {
       const id = oe.dataset.id, again = sel === id;
-      select(id);
+      if (rest) finish(); else select(id);
       const o = p.objs.find(o => o.id === id);
       if (!o || (crop && !hd)) return;
-      drag = {mode: hd ? hd.dataset.h : 'move', p, o, s0, sheet, again, c0: crop && {...crop}, o0: JSON.parse(JSON.stringify(o)), tw: oe.offsetWidth};
+      drag = {mode: hd ? hd.dataset.h : 'move', p, o, s0, sheet, again, pid: e.pointerId, c0: crop && {...crop}, o0: JSON.parse(JSON.stringify(o)), tw: oe.offsetWidth};
+      if (rest) { drag.touch = true; hold(drag, e); return; }
     } else {
       finish();
-      if (le) drag = {mode: 'line', p, n: +le.dataset.n, s0, sheet};
+      if (le) { drag = {mode: 'line', p, n: +le.dataset.n, s0, sheet, pid: e.pointerId, touch: e.pointerType !== 'mouse'}; if (drag.touch) hold(drag, e); }
       else if (pe) drag = {mode: 'pic', p, n: +pe.dataset.n, s0, sheet};
       return;
     }
@@ -1451,17 +1455,28 @@ view.addEventListener('pointerdown', e => {
   }
   view.setPointerCapture(e.pointerId);
 });
-view.addEventListener('pointerdown', e => { if (drag) drag.at = [e.clientX, e.clientY]; });
+view.addEventListener('pointerdown', e => {
+  if (!drag) return;
+  drag.at = [e.clientX, e.clientY];
+  const v = V.get(drag.p.id), {p} = drag;
+  if (p.src >= 0 && v.lines && /line|move/.test(drag.mode)) drag.ready = marksFor(p).then(m => { v.rules = m.rules; });   // a paragraph is found by the lines around it
+});
 
 view.addEventListener('pointermove', e => {
   if (!drag) return;
   const {p, s0, sheet, mode, o0} = drag, s = spot(e, sheet), dx = s[0] - s0[0], dy = s[1] - s0[1];
-  if (!drag.moved && Math.hypot(dx, dy) * z < 3) return;
+  if (!drag.moved && Math.hypot(dx, dy) * z < (mode === 'line' ? 5 : 3)) return;
+  if (drag.touch && !drag.moved && drag.held && !rested(drag, e)) { drag.held = false; letGo(); if (drag.o) select(null); }
+  if (drag.touch && !drag.held) { drag.moved = true; return; }   // it scrolls
+  const text = mode === 'line' || (mode === 'move' && ofPage(drag.o));
+  if (text && !drag.moved && drag.ready && !V.get(p.id).rules) { drag.late = [dx, dy]; return; }   // not known yet what belongs together
+  const first = !drag.moved;
   let o = drag.o;
   if (!drag.moved) drag.objs = JSON.stringify(p.objs);
   if (!drag.moved && o?.t === 'img' && !crop) { takeCaption(p, o); drag.caps = captions(p, o); }
   drag.moved = true;
-  if (/line|brush/.test(mode) && e.pointerType === 'mouse') drag.to = [e.clientX, e.clientY];   // selects words from there to here
+  if (mode === 'brush' && e.pointerType === 'mouse') drag.to = [e.clientX, e.clientY];   // selects words from there to here
+  if (text && (first || drag.block || mode === 'line') && carryBlock(drag, dx, dy)) return;
   if (mode === 'line' || mode === 'text' || mode === 'brush') return;
   if (mode === 'pic') {
     const el = V.get(p.id).linesEl.querySelector(`.pic[data-n="${drag.n}"]`);
@@ -1498,10 +1513,14 @@ function endDrag() {
   if (!drag) return;
   const {mode, p, s0, moved, o, again, n, by, c0} = drag, drag0 = drag;
   drag = null;
-  if (c0) return;
+  letGo();
+  if (c0 || (drag0.touch && moved && !drag0.held)) return;
+  if (drag0.touch && o) { select(o.id); if (!moved && drag0.held) return; }
+  if (drag0.block) { dropBlock(drag0); return; }
+  if (drag0.late && !moved) { drag0.ready.then(() => { if (!drag && !editing && page(p.id) === p && carryBlock(drag0, ...drag0.late)) dropBlock(drag0); }); return; }
   if (mode === 'pic') { editPic(p, n, ...(moved && by || [])).then(() => drawLines(p)); return; }
   if (mode === 'brush') { brushAt(drag0); return; }
-  if (mode === 'line') { if (!moved || drag0.to) openLine(p, n, drag0.at, drag0.to); return; }
+  if (mode === 'line') { if (!moved) openLine(p, n, drag0.at); return; }
   if (mode === 'text') {
     const f = style.text, [x, y] = toBase(p, s0[0], s0[1] - f.size * .7);
     const t = {id: uid(), t: 'text', x, y, r: upright(p), text: '', ...f};
@@ -1531,10 +1550,12 @@ function dropDrag() {          // the browser took the finger's movement for scr
   if (!drag) return;
   const {mode, p, objs, moved, c0} = drag;
   drag = null;
-  if (!moved) return;
+  letGo();
+  if (!moved || !objs) return;
   if (mode === 'pic') { drawLines(p); return; }
   if (c0) Object.assign(crop, c0);
   p.objs = JSON.parse(objs);
+  if (!p.objs.some(o => o.id === sel)) sel = null;
   drawObjs(p);
 }
 view.addEventListener('pointercancel', dropDrag);
@@ -1578,7 +1599,7 @@ $('tools').innerHTML = TOOLS.map(([t, name, key]) => `<button data-tool="${t}" t
 $('tools').onclick = e => { const b = e.target.closest('button'); if (b) setTool(b.dataset.tool); };
 
 const HINT = {
-  edit: 'Click any text or photo on the page to change it. Drag photos, and things you have added, to move them.', text: 'Click where the text should go.',
+  edit: 'Click any text or photo on the page to change it, or drag it to move it.', text: 'Click where the text should go.',
   hl: 'Drag over what you want to highlight.', white: 'Drag over what you want to hide. You can adjust it by its points.', pen: 'Draw on the page.',
   tick: 'Click to place a tick.', cross: 'Click to place a cross.'
 };
@@ -2105,7 +2126,7 @@ const covering = p => p.src >= 0 && p.objs.some(o => o.cover || o.t === 'white')
 async function leftover(p) {   // is something still in the file under a cover or a white-out, that only a picture of the page would remove?
   if (!covering(p)) return false;
   const lib = p.down ? (await movedPage(p)).lib : docs[p.src].lib, r = await cleanOut(lib, lib.getPage(p.down ? 0 : p.idx).node, p);
-  return !r || p.objs.some(o => (o.cover || o.t === 'white') && !r.gone.has(o.id));
+  return !r || p.objs.some(o => (o.cover || o.t === 'white') && !o.cover?.rule && !r.gone.has(o.id));
 }
 
 /* ---------- writing the PDF ---------- */

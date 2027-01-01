@@ -192,8 +192,8 @@ test('copy, paste and drag to select', async () => {
   await b.key('Escape'); await b.key('Escape');
   await text();
   const [a, c] = await b.run(() => [1, 3].map(n => { const v = V.get(S.pages[0].id), i = v.lines.findIndex(L => L.text.startsWith(n === 1 ? 'not on' : 'come some')), r = document.querySelector(`#pages .line[data-n="${i}"]`).getBoundingClientRect(); return [r.x + 1, r.y + r.height / 2]; }));
-  await b.drag(...a, ...c); await b.until(() => editing?.para);
-  assert.equal(await b.run(() => { const M = editing.para, [a, b] = rangeOf(M); return M.chars.slice(a, b).map(c => c.c).join(''); }), ROWS[1] + ' ', 'dragging over text selects it');
+  await b.click(...a); await b.until(() => editing?.para); await b.drag(...a, ...c); await sleep(60);   // text that is not open is moved by this: see drag.test.mjs
+  assert.equal(await b.run(() => { const M = editing.para, [a, b] = rangeOf(M); return M.chars.slice(a, b).map(c => c.c).join(''); }), ROWS[1] + ' ', 'dragging over open text selects it');
   quiet();
 });
 

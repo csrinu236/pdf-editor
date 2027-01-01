@@ -47,14 +47,14 @@ async function roomFor(p, id) {   // for the paragraph with this id: {move}, or 
     const k = rows.findIndex(empty), more = rows.findIndex((w, i) => i > k && filled(w));
     if (k >= 0 && more > 0) { key = `${id}.${k}`; rows = rows.slice(0, more); }
   }
-  const own = new Set(rows.flatMap(w => w.n)), last = rows.at(-1), {size} = last, mine = q => (q.at?.[0] === id && rows === para.rows) || own.has(q.line), under = size * .22, overhead = size * .75;
+  const own = new Set(rows.flatMap(w => w.n)), last = rows.at(-1), {size} = last, mine = q => (q.at?.[0] === id && rows === para.rows) || own.has(q.line) || q.block === id, under = size * .22, overhead = size * .75;
   const x0 = Math.min(...rows.map(w => w.s0)), x1 = Math.max(...rows.map(w => w.s1)), top = rows[0].t - rows[0].size, lastFull = rows.findLastIndex(filled);
   const now = Math.max(-FAR, ...rows.filter(filled).map(w => w.t), ...p.objs.filter(q => q.at?.[0] === id && rows === para.rows && q.text.trim()).map(bare)), none = now === -FAR;
 
   // where it ended so far, and the space that was under it then
   const before = p.down || [], nth = before.findLastIndex(m => m.for === key), had = before[nth]?.end != null ? before[nth] : null;
   const end = had ? had.end + downAt(before.slice(nth + 1), x0 + 1, had.end - size * .3) : last.t + before.reduce((n, m) => n + (m.for === key ? m.d : 0), 0);   // moves saved by the first version of this have no end and gap
-  const gone = rows.slice(lastFull + 1).filter(empty), area = q => [Math.min(...q.rows.map(w => w.s0)), q.rows[0].t - q.rows[0].size * .75, Math.max(...q.rows.map(w => w.s1)), q.rows.at(-1).t + q.rows.at(-1).size * .22];
+  const gone = rows.slice(lastFull + 1).filter(empty), still0 = q => p.moved?.[q.id] ? [] : q.rows, leave = para.by ? [] : [...gone], area = q => [Math.min(...q.rows.map(w => w.s0)), q.rows[0].t - q.rows[0].size * .75, Math.max(...q.rows.map(w => w.s1)), q.rows.at(-1).t + q.rows.at(-1).size * .22];
 
   // everything on the page that is not this paragraph: {b: box, kind}
   const items = [], add = (kind, b, more) => { if (b[2] > 0 && b[0] < p.w && b[3] > 0 && b[1] < p.h) items.push({kind, b, ...more}); };
@@ -73,14 +73,14 @@ async function roomFor(p, id) {   // for the paragraph with this id: {move}, or 
     for (const q of paras) {
       if (q === para || q.r || !q.rows.every(empty) || q.rows.some(w => gone.includes(w))) continue;
       const a = area(q);
-      if (none && a[1] > zone[0] - size * .4 && a[3] < zone[1] + size * .4) { gone.push(...q.rows); found = true; continue; }   // beside it: another cell of the row
+      if (none && a[1] > zone[0] - size * .4 && a[3] < zone[1] + size * .4) { gone.push(...q.rows); leave.push(...still0(q)); found = true; continue; }   // beside it: another cell of the row
       const below = a[1] > zone[1] - size * .4, gap = below ? a[1] - zone[1] : zone[0] - a[3], [from, to] = below ? [zone[1], a[1]] : [a[3], zone[0]];
       if (a[2] < x0 || a[0] > x1 || (!below && !none) || gap > size * 2.2 || gap < -size * .4 || items.some(i => i.kind !== 'rule' && i.b[1] > from - 1 && i.b[3] < to + 1)) continue;
-      gone.push(...q.rows); gapIn = Math.min(gapIn, Math.max(0, gap)); found = true;
+      gone.push(...q.rows); leave.push(...still0(q)); gapIn = Math.min(gapIn, Math.max(0, gap)); found = true;
       zone = [Math.min(zone[0], a[1]), Math.max(zone[1], a[3])];
     }
   }
-  const erased = gone.map(w => [w.s0, w.t, w.s1, w.size]), lost = new Set(gone.flatMap(w => w.n)), edge = Math.max(end + size * .05, zone ? zone[1] - size * .2 : 0);
+  const erased = leave.map(w => [w.s0, w.t, w.s1, w.size]), lost = new Set(leave.flatMap(w => w.n)), edge = Math.max(end + size * .05, zone ? zone[1] - size * .2 : 0);
   const shrinks = now < end - 1 ? items.filter(q => q.kind === 'rule' && q.b[3] - q.b[1] > 3 && q.b[2] - q.b[0] > 3 && grows([x0, top, x1, Math.min(edge, q.b[3] - .1)], q.b)).map(q => q.b[3]) : [];   // a box around it gets shorter: what ends it comes next
   const near = [...items.filter(q => q.b[0] < x1 && q.b[2] > x0 && !q.turned && !wiped(erased, q.b)).map(q => q.b[1]), ...shrinks].filter(t => t > edge), others = items.filter(q => !q.turned && q.b[1] > edge).map(q => q.b[1]);
   const next = near.length ? Math.min(...near) : others.length ? Math.min(...others) : end + under;   // the top of what comes after it
@@ -165,9 +165,16 @@ async function roomFor(p, id) {   // for the paragraph with this id: {move}, or 
     const y1 = into[1] - d - .01;
     parts = floor > y0 ? [[g0, y0, g1, Math.min(floor, y1)], ...(y1 > floor ? [[-FAR, floor, FAR, y1]] : [])] : [[-FAR, y0, FAR, y1]];
   }
+  // Text that was deleted, or dragged somewhere else, is still on the page, under a patch. If something else comes to its place, it has to leave
+  const going = {parts, still, d};
+  for (const [n, o] of obj) {
+    const L = v.lines[n], home = o.text.trim() && !paras.find(q => q.by && q.rows.some(w => w.n.includes(n))) && Math.abs(bare(o) - L.y) < L.size * .4 && Math.abs(o.x - L.x) < L.w;
+    if (L.parked || lost.has(n) || home || Math.abs(L.r) > .5 || downLine([going], L) || !parts.some(a => L.x < a[2] && L.x + L.w > a[0] && L.y > a[1] + d - L.size * .5 && L.y - L.size < a[3] + d)) continue;
+    erased.push([L.x, L.y, L.x + L.w, L.size]); lost.add(n);
+  }
   const askew = items.some(q => q.big) || items.some(q => q.turned && parts.some(a => crosses(q, a[1]) || crosses(q, a[3]))), round = l => l.map(n => Math.round(n * 1000) / 1000);
   return {none, lines: Math.max(1, Math.round(Math.abs(d) / para.lead)), close: spare < Math.min(space - 1, para.lead * .8), hits: spare < -1,   // is the space under it now smaller than a line?
-    own, lost, move: {for: key, d, parts: parts.map(round), still: still.map(round), box: round(body), end: round([out.end])[0], gap: round([out.gap])[0], ...(up && erased.length && {gone: erased.map(round)}), ...(askew && {askew})}};
+    own, lost, move: {for: key, d, parts: parts.map(round), still: still.map(round), box: round(body), end: round([out.end])[0], gap: round([out.gap])[0], ...(erased.length && {gone: erased.map(round)}), ...(askew && {askew})}};
 }
 
 /* ---------- changing the page's code ---------- */
@@ -298,7 +305,7 @@ function movedPage(p) {        // {pg, lib}: a PDF with only this page, after it
   return movedPages.get(key);
 }
 async function makeMoved(p) {
-  const d = docs[p.src], plain = {...p, down: undefined}, lines0 = await linesFor(plain), rules0 = (await marksFor(plain)).rules, lib = await PDFDocument.load(d.bytes, {updateMetadata: false}), {node} = lib.getPage(p.idx);
+  const d = docs[p.src], plain = {...p, down: undefined, moved: undefined}, lines0 = await linesFor(plain), rules0 = (await marksFor(plain)).rules, lib = await PDFDocument.load(d.bytes, {updateMetadata: false}), {node} = lib.getPage(p.idx);
   for (const k of INHERIT) { const v = node.getInheritableAttribute(k); if (v) node.set(k, v); }
   for (let n = lib.getPageCount() - 1; n >= 0; n--) if (n !== p.idx) lib.removePage(n);
   await applyDown(lib, node, p);
@@ -338,16 +345,25 @@ async function makeRoom(pid, id) {
   document.body.classList.add('busy');
   try { await movedPage(next); } catch (e) { console.warn('Nothing was moved:', e.message); toast(up ? "This page is put together in a way that its parts can't be moved, so the space stays empty." : noRoom('')); return; } finally { document.body.classList.remove('busy'); }
   if (stateNow() !== before || editing || !(p = page(pid))) return;   // something else was done in the meantime
-  const {own, lost} = plan, one = [move];
+  const {own, lost} = plan, one = [move], blocks = new Map();
+  for (const q of p.moved ? parasOf(V.get(pid).lines, V.get(pid).rules, p).filter(q => q.by) : []) {   // text that was dragged goes as a whole, from where it is now
+    const w = q.rows[0], [x, y] = rot(w.s0 + w.size * .1, w.t - w.size * .3, q.r), d = own.has(q.id) ? 0 : downAt(one, x, y, Math.abs(q.r) > .5);
+    blocks.set(q.id, {d, n: new Set(q.rows.flatMap(w => w.n)), by: [q.by[0], q.by[1] + d - downLine(one, V.get(pid).lines[q.id])]});
+  }
+  const blockWith = o => [...blocks].find(([id, b]) => o.block === id || o.at?.[0] === id || b.n.has(o.line))?.[1];
   for (const o of p.objs) {
-    if (lost.has(o.line) && move.gone) { o.parked = true; o.cover.parts = []; continue; }   // its original is no longer on the page
-    if (!(o.at?.[0] === id && move.for === id) && !own.has(o.line)) {
+    if (lost.has(o.line) && move.gone) { o.parked = true; o.cover.parts = []; if (!o.text.trim()) continue; }   // its original is no longer on the page
+    if (o.cover?.rule) o.cover.parts = o.cover.parts.filter(c => !wiped(move.gone, [c.x, c.y, c.x + c.w, c.y + c.h]));   // nor is the line that was under it
+    const block = blockWith(o);
+    if (block) o.y += block.d;
+    else if (!(o.at?.[0] === id && move.for === id) && !own.has(o.line)) {
       const [x, y] = o.t === 'text' ? rot(o.size * .1, (baseline(o) - .3) * o.size, o.r) : [0, 0];
       o.y += o.t === 'text' ? downAt(one, o.x + x, o.y + y, Math.abs(o.r) > .5) : o.t === 'gone' ? 0 : downBox(one, boxOf(o));
     }
     for (const c of o.cover?.parts || []) { const b = boxAt(c.x, c.y, c.w, c.h, o.cover.r); c.y += downAt(one, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, o.cover.r % 360 && Math.abs(o.cover.r) > .5); }
   }
   p.down = next.down;
+  if (blocks.size) p.moved = {...p.moved, ...Object.fromEntries([...blocks].map(([id, b]) => [id, b.by]))};
   layout();
   commit();
   toast(`The rest has moved ${up ? 'up' : 'down'}. Undo brings it back.`);

@@ -7,7 +7,8 @@
 const paraCache = new WeakMap();
 function parasOf(lines, rules, p) {   // every line of a page belongs to one paragraph: {id, r, rows, right, just, fixed}
   if (!paraCache.has(lines)) paraCache.set(lines, findParas(lines, rules, p));
-  return paraCache.get(lines);
+  const list = paraCache.get(lines);
+  return p?.moved ? list.map(q => p.moved[q.id] ? carried(q, p.moved[q.id]) : q) : list;
 }
 const ownStyle = L => ({font: L.own || L.font, size: L.size, b: L.b, i: L.i});
 const firstWord = L => L.text.trim().split(/\s+/)[0];
@@ -144,14 +145,14 @@ function rowOf(paras, o) {     // the paragraph and row that a text object is in
 /* A paragraph as it is now: st.all are its rows {k, items, spare, s0, t}, st.words its words, each made of parts in one style, and st.first[k] the number of the
    first word of row k. word.gap: how many spaces are in front of it; word.end: a new line was made after it by hand. Null if it can't be worked with. */
 function paraState(p, para) {
-  const v = V.get(p.id), at = (x, y) => rot(x, y, -para.r), base = q => { const [dx, dy] = rot(0, baseline(q) * q.size, q.r); return at(q.x + dx, q.y + dy); };   // an object's place on its line
+  const v = V.get(p.id), at = (x, y) => rot(x, y, -para.r), on = n => at(v.lines[n].x + (para.by?.[0] || 0), v.lines[n].y + (para.by?.[1] || 0)), base = q => { const [dx, dy] = rot(0, baseline(q) * q.size, q.r); return at(q.x + dx, q.y + dy); };   // an object's place on its line
   // untouched pieces are looked at through the object that would replace them
   const objs = new Map(p.objs.filter(q => q.t === 'text' && q.line != null).map(q => [q.line, q])), all = [], astray = q => Math.abs(q.r - para.r) > 1;
   const row = k => all[k] ||= {k, items: [], spare: [], s0: (para.rows[k] || para.rows.at(-1)).s0, t: para.rows[k]?.t ?? para.rows.at(-1).t + (k - para.rows.length + 1) * para.lead};
   let bad = false;
   para.rows.forEach((w, k) => {
     for (const n of w.n) {
-      const q = objs.get(n) || textFor(p, n), [s, t] = base(q), [, t0] = at(v.lines[n].x, v.lines[n].y);
+      const q = objs.get(n) || textFor(p, n), [s, t] = base(q), [, t0] = on(n);
       if (q.on) { bad = true; return; }
       if (q.text.trim() && (astray(q) || Math.abs(t - t0) > w.size * .4 || q.text.includes('\n'))) continue;   // moved somewhere else by hand
       row(k)[q.text.trim() ? 'items' : 'spare'].push({q, s, rise: t0 - w.t});
@@ -183,8 +184,8 @@ function paraState(p, para) {
   const words = [], first = [], full = all.findLastIndex(w => w.items.length);
   for (const w of all) { first.push(words.length); if (w.items.length) words.push(...wordsOf(w.items)); else if (w.k < full && words.at(-1)?.end) words.push(Object.assign([], {gap: 1, end: true})); }
   first.push(words.length);
-  const fresh = () => para.rows.map(w => w.n.map(n => { const q = textFor(p, n); return {q, s: base(q)[0], rise: at(v.lines[n].x, v.lines[n].y)[1] - w.t}; }));
-  const parked = para.rows.some(w => w.n.some(n => v.lines[n].parked));   // some of its originals have left the page: see down.js
+  const fresh = () => para.rows.map(w => w.n.map(n => { const q = textFor(p, n); return {q, s: base(q)[0], rise: on(n)[1] - w.t}; }));
+  const parked = !!para.by || para.rows.some(w => w.n.some(n => v.lines[n].parked));   // its text is no longer in the place that it has in the PDF, or has left the page (see down.js): then the objects stay, also with the original text
   const st = {p, v, para, parked, all, row, words, first, fresh, was: fresh().map(wordsOf), mine: q => q.at?.[0] === para.id || para.rows.some(w => w.n.includes(q.line))}, size = para.rows[0].size;
   st.room = k => (para.just ? para.right : para.limit ?? para.right) - row(k).s0;
   st.tight = Math.min(0, ...st.was.slice(0, para.just ? -1 : undefined).map((l, k) => l.length > 1 ? Math.max(-.12 * size, (para.rows[k].s1 - para.rows[k].s0 - natural(l)) / (l.length - 1)) : 0));   // how far this text squeezes its spaces
