@@ -141,7 +141,7 @@ function widgets(doc, node) {  // [{name, dict, field, ref}] of a page of doc
   return out;
 }
 async function fillFields(doc, node, p, fonts, pics) {
-  const pg = await docs[p.src].pdf.getPage(p.idx + 1), fields = await fieldsOf(pg), ctx = doc.context, look = v => ctx.lookup(v), str = s => PDFLib.PDFHexString.fromText(s), used = new Set(), vp = pg.getViewport({scale: 1});
+  const pg = await sourceOf(p), fields = await fieldsOf(pg), ctx = doc.context, look = v => ctx.lookup(v), str = s => PDFLib.PDFHexString.fromText(s), used = new Set(), vp = pg.getViewport({scale: 1});
   await loadScripts(JSON.stringify(p.fill));
   for (const {name, dict, field} of widgets(doc, node)) {
     if (!(name in p.fill)) continue;

@@ -21,7 +21,7 @@ function spotsOf(p, lines, veiled, {layers = [], shapes = [], rules = []}) {
     if (!white && !(o.cover && o.line != null && (lines[o.line]?.ocr || veiled.has(lines[o.line])))) continue;
     const r = white ? o.r : o.cover.r, parts = white ? [{x: o.x, y: o.y, w: o.w, h: o.h}] : o.cover.parts, boxes = parts.map(q => boxAt(q.x, q.y, q.w, q.h, r));
     const under = b => boxes.some(q => meet(q, b));
-    out.push({id: o.id, r, parts, color: white ? o.color : o.cover.color, layers: layers.filter(l => under(l.box)),
+    out.push({id: o.id, r, parts, color: white ? o.color : o.cover.color, shade: white ? o.shade && (() => shadeCanvas(o.shade, [0, 0, 1, 1], o.w, o.h)) : o.cover.shade && (q => shadePart(o.cover, q)), layers: layers.filter(l => under(l.box)),
       stuck: shapes.some(s => under(s.box) && !(s.rect && boxes.every(q => holds(s.box, q)))) || (white && (rules.some(under)     // a filled box all around it is only its background
         || p.objs.slice(0, n).some(q => !['hl', 'white', 'gone'].includes(q.t) && (q.t !== 'text' || q.text.trim()) && under(boxOf(q)))))});   // something the user put there first
   }
@@ -49,6 +49,7 @@ async function cleanPicture(doc, pg, l, dict, spots) {   // the picture without 
     x.setTransform(at.translate(q.x, q.y).rotate(s.r));
     x.fillStyle = s.color;
     x[clear ? 'clearRect' : 'fillRect'](0, 0, q.w, q.h);     // a layer that can be seen through gets a hole
+    if (s.shade && !clear) x.drawImage(s.shade(q), 0, 0, q.w, q.h);
   }
   x.setTransform(1, 0, 0, 1, 0, 0);
   const d = x.getImageData(0, 0, w, h).data, n = w * h, info = {Type: 'XObject', Subtype: 'Image', Width: w, Height: h, ...(get('Interpolate')?.asBoolean?.() && {Interpolate: true})};

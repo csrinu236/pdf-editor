@@ -34,7 +34,7 @@ async function reader(langs, tell) {   // starts one Tesseract worker: {read(can
 }
 
 async function scanOf(p) {     // the page as a picture, turned as it is on the screen, in the scan's own size (enlarged letters are misread), and how to get back to the page's own points
-  const pg = await docs[p.src].pdf.getPage(p.idx + 1), k = Math.min(clamp((await marksFor(p)).dots || 0, 200 / 72, 300 / 72), Math.sqrt(12e6 / (p.w * p.h))), vp = pg.getViewport({scale: k, rotation: (pg.rotate + p.rot) % 360}), c = document.createElement('canvas');
+  const pg = await sourceOf(p), k = Math.min(clamp((await marksFor(p)).dots || 0, 200 / 72, 300 / 72), Math.sqrt(12e6 / (p.w * p.h))), vp = pg.getViewport({scale: k, rotation: (pg.rotate + p.rot) % 360}), c = document.createElement('canvas');
   c.width = Math.round(vp.width); c.height = Math.round(vp.height);
   const x = c.getContext('2d', {willReadFrequently: true});
   await pg.render({canvasContext: x, viewport: vp, background: '#ffffff'}).promise;

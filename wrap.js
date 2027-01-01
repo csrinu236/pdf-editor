@@ -284,6 +284,7 @@ function bumps(p, o) {         // does a paragraph that got longer run into some
   const hits = (a, s0, t0, s1, t1) => a[0] < s1 - 1 && a[2] > s0 + 1 && a[1] < t1 && a[3] > t0;
   const corner = [[0, 0], [p.w, p.h]].map(q => at(...q)[1]), bottom = Math.max(...corner);
   return boxes.some(a => a[3] > bottom - 6
+    || p.objs.some(q => q.t === 'text' && q.text.trim() && q.at?.[0] !== para.id && !mine.has(q.line) && Math.abs(q.r - para.r) < 1 && (([s, t]) => hits(a, s, t + q.size * .2, s + textWidth(q, q.text.split('\n')[0]), t + baseline(q) * q.size))(at(q.x, q.y)))   // changed or added text
     || v.lines.some((L, n) => { const [s, t] = at(L.x, L.y); return !mine.has(n) && !moved.has(n) && hits(a, s, t - L.size * .7, s + L.w, t); })
     || v.rules.some(m => { const q = at(m[0], m[1]), w = at(m[2], m[3]); return hits(a, Math.min(q[0], w[0]), Math.min(q[1], w[1]), Math.max(q[0], w[0]), Math.max(q[1], w[1])); })
     || v.pics?.some((m, n) => { const [s, t] = at(m.x, m.y); return !p.objs.some(q => q.pic === n) && Math.abs(m.r - para.r) < 1 && hits(a, s, t, s + m.w, t + m.h); }));

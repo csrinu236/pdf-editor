@@ -103,11 +103,14 @@ const TOOLS = [['edit', 'Edit', 'V'], ['text', 'Add text', 'T'], ['image', 'Imag
   ['arrow', 'Arrow', 'A'], ['tick', 'Tick', 'Y'], ['cross', 'Cross', 'X']];
 
 let toastTimer;
-function toast(msg) {
+function toast(msg, label, act) {   // with a label, there is a button that does act
+  const hide = () => $('toast').classList.remove('show', 'asks');
   $('toast').textContent = msg;
+  if (label) { const b = document.createElement('button'); b.textContent = label; b.onclick = () => { hide(); act(); }; $('toast').append(b); }
   $('toast').classList.add('show');
+  $('toast').classList.toggle('asks', !!label);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $('toast').classList.remove('show'), 5000);
+  toastTimer = setTimeout(hide, label ? 20000 : 5000);
 }
 
 const page = id => S.pages.find(p => p.id === id);
@@ -344,7 +347,7 @@ async function openBlank() {
 function begin() {
   $('start').hidden = true;
   $('app').hidden = false;
-  V.clear(); T.clear();
+  V.clear(); T.clear(); movedPages.clear();
   pagesEl.replaceChildren(); thumbsEl.replaceChildren();
   hist = []; hi = -1; sel = null; editing = null;
   cur = S.pages[0].id;
@@ -407,27 +410,30 @@ async function paint(v) {
   v.scale = want;
   v.task?.cancel();
   if (p.src < 0) { v.lines = []; return; }
-  const pg = await docs[p.src].pdf.getPage(p.idx + 1);
-  if (v.scale !== want || v.gone) return;
+  const job = v.job = {}, late = () => v.scale !== want || v.gone || v.job !== job;
+  const pg = await (comparing() ? docs[p.src].pdf.getPage(p.idx + 1) : sourceOf(p));
+  if (late()) return;
   const vp = pg.getViewport({scale: want}), c = document.createElement('canvas');
   c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
   c.style.width = c.width / want + 'px'; c.style.height = c.height / want + 'px';   // one canvas pixel to one screen pixel
-  if (!v.fields) { v.fields = docs[p.src].fields ? await fieldsOf(pg) : []; if (v.gone) return; if (v.fields.length) drawFields(page(p.id) || p); if (v.scale !== want) return; }
+  if (!v.fields) { v.fields = docs[p.src].fields ? await fieldsOf(pg) : []; if (late()) return; if (v.fields.length) drawFields(page(p.id) || p); }
   const task = v.task = pg.render({canvasContext: c.getContext('2d'), viewport: vp, ...(v.fields.length && {annotationMode: pdfjsLib.AnnotationMode.ENABLE_FORMS})});   // the fields themselves are inputs
   try { await task.promise; } catch (e) {
     if (e.name !== 'RenderingCancelledException') { console.error(e); toast('A page could not be drawn'); }
     return;
   }
-  if (v.scale !== want || v.gone) return;
+  if (late()) return;
   v.ink.replaceChildren(c);
   v.canvas = c;
   if (v.main && !v.lines) {
     v.read = p.ocr?.id;
-    v.lines = await linesFor(p);
-    if (v.gone) return;
+    const lines = await linesFor(p);
+    if (v.gone || v.job !== job) return;
+    v.lines = lines;
     drawLines(p);
-    ({rules: v.rules, pics: v.pics, art: v.art} = await marksFor(p));
-    if (v.gone) return;
+    const marks = await marksFor(p);
+    if (v.gone || v.job !== job) return;
+    ({rules: v.rules, pics: v.pics, art: v.art} = marks);
     if (v.pics.length) drawLines(p);
     scanBar(page(p.id) || p);
   }
@@ -461,6 +467,7 @@ function layout() {            // match the DOM to S.pages
       if (host.children[n] !== v.root) host.insertBefore(v.root, host.children[n]);
       v.k = v.main ? z : 116 / Math.max(...turned(p));
       sizeSheet(p, v.sheet, v.k);
+      freshen(p, v);
       if (v.main && v.lines && v.read !== p.ocr?.id) reread(p);
       if (v.main) { drawObjs(p); drawFields(p); if (v.near) paint(v); } else { v.root.querySelector('.num').textContent = n + 1; drawThumb(p); }
     });
@@ -532,15 +539,15 @@ function fontObject(lib, idx, f) {   // the font in the file that pdf.js calls f
 }
 
 const fontJobs = new Map();
-function ownFont(pg, lib, name, fam, b, i) {   // make a font of the PDF usable for edits; gives its key, or ''
-  if (!fontJobs.has(name)) fontJobs.set(name, loadOwn(pg, lib, name, fam, b, i));   // pages are read at the same time: they share the job
+function ownFont(pg, lib, idx, name, fam, b, i) {   // make a font of the PDF usable for edits; gives its key, or ''
+  if (!fontJobs.has(name)) fontJobs.set(name, loadOwn(pg, lib, idx, name, fam, b, i));   // pages are read at the same time: they share the job
   return fontJobs.get(name);
 }
-async function loadOwn(pg, lib, name, fam, b, i) {
+async function loadOwn(pg, lib, idx, name, fam, b, i) {
   try {
     const f = pg.commonObjs.get(name);
     if (!f?.toUnicode || !f.toFontChar || f.isType3Font || f.vertical) return '';
-    const hit = fontObject(lib, pg.pageNumber - 1, f);
+    const hit = fontObject(lib, idx, f);
     if (!hit) return '';
     const [dict, obj] = hit, key = `pdf-${lib.key}-${obj instanceof PDFRef ? obj.objectNumber : f.name.replace(/\W/g, '')}`;   // pdf.js's own names change every time
     if (FONTS[key]) return FONTS[key].obj === obj ? key : '';
@@ -582,8 +589,8 @@ async function loadOwn(pg, lib, name, fam, b, i) {
 
 /* ---------- existing text ---------- */
 
-const linesFor = async p => p.src < 0 ? [] : withRead(p, await findLines(await docs[p.src].pdf.getPage(p.idx + 1), docs[p.src].lib));   // with what was read from a scan
-const marksFor = async p => { const m = await marksOf(await docs[p.src].pdf.getPage(p.idx + 1)); return p.ocr ? {...m, rules: [...m.rules, ...p.ocr.rules]} : m; };
+const linesFor = async p => p.src < 0 ? [] : withRead(p, await findLines(await sourceOf(p), docs[p.src].lib, p.idx));   // with what was read from a scan
+const marksFor = async p => { const m = await marksOf(await sourceOf(p)); return p.ocr ? {...m, rules: [...m.rules, ...p.ocr.rules]} : m; };
 const lineCache = new Map();
 function thickParts(L, list) {  // letters whose outline is drawn too look bold. A line in which only some are is divided there
   const runs = [];
@@ -596,7 +603,7 @@ function thickParts(L, list) {  // letters whose outline is drawn too look bold.
     return {...L, text: L.text.slice(i ? from : 0, spots[n] ?? L.text.length).trimEnd(), x: i ? L.x + dx : L.x, y: i ? L.y + dy : L.y, w: i < runs.length - 1 ? r.end - (i ? r.x : 0) : L.w - r.x, fat: r.fat};
   });
 }
-async function findLines(pg, lib) {
+async function findLines(pg, lib, idx = pg.pageNumber - 1) {   // idx: where this page is in lib
   if (lineCache.has(pg)) return lineCache.get(pg);
   const vp = pg.getViewport({scale: 1}), tc = await pg.getTextContent(), out = [];
   const names = [...new Set(tc.items.map(it => it.fontName).filter(Boolean))], ready = n => { try { return !!pg.commonObjs.get(n); } catch { return false; } };
@@ -647,7 +654,7 @@ async function findLines(pg, lib) {
   });
   for (const [L, list] of letters) if (list.some(q => q.fat)) out.splice(out.indexOf(L), 1, ...thickParts(L, list));
   if (hidden.length) { const {font, k} = fitFont(hidden); for (const L of hidden) { L.font = font; L.size *= clamp(k, .7, 1.4); } }   // invisible text over a scan: its font says nothing, and often has no visible letters
-  for (const L of out) L.own = hidden.includes(L) ? '' : await ownFont(pg, lib, L.fontName, L.font, L.b, L.i);
+  for (const L of out) L.own = hidden.includes(L) ? '' : await ownFont(pg, lib, idx, L.fontName, L.font, L.b, L.i);
   lineCache.set(pg, out);
   return out;
 }
@@ -898,7 +905,7 @@ async function editPic(p, n, dx = 0, dy = 0) {   // turn a photo of the PDF into
   if (!pic || !v.canvas) return;
   document.body.classList.add('busy');
   try {
-    const pg = await docs[p.src].pdf.getPage(p.idx + 1);
+    const pg = await sourceOf(p);
     if (!pic.key) {
       const c = await photoCanvas(pg, pic), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
       let solid = true;
@@ -1027,9 +1034,10 @@ function carry(list, a, o) {   // move captions as their photo went from a to o
 
 /* The patch that hides a line: as tall as its letters need, ending in the gap to the lines above and below,
    and cut out around ruled lines. s runs along the line, t across it, both from the start of its baseline. */
-function patch(v, p, L, rules, color) {
+function patch(v, p, L, rules, color, shade) {
   const z = L.size, k = v.canvas.width / p.w, bg = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
   const local = (x, y) => rot(x - L.x, y - L.y, -L.r), tall = t => /[\u0300-\u036f]/.test(t.normalize('NFD')) ? .88 : .68;
+  const tones = shade && (c => c.getContext('2d').getImageData(0, c.height >> 1, c.width, 1).data)(shadeCanvas(shade, [0, 0, 1, 1], L.w, z)), tone = s => { if (!tones) return bg; const i = clamp(Math.floor(s / L.w * tones.length / 4), 0, tones.length / 4 - 1) * 4; return tones.slice(i, i + 3); };   // the paper, which can be darker at one end
   let s0 = -z * .04, s1 = L.w + z * .04, t0 = -z * UP, t1 = z * LOW;
 
   const m = z + 6, at = [[s0 - m, t0 - m], [s1 + m, t0 - m], [s0 - m, t1 + m], [s1 + m, t1 + m]].map(q => { const [x, y] = rot(...q, L.r); return [(L.x + x) * k, (L.y + y) * k]; });
@@ -1038,7 +1046,9 @@ function patch(v, p, L, rules, color) {
   const d = v.canvas.getContext('2d').getImageData(x0, y0, w, h).data, ca = Math.cos(L.r * Math.PI / 180), sa = Math.sin(L.r * Math.PI / 180);
   const inked = (s, t) => {    // is there something other than background here? null outside the page
     const x = Math.floor((L.x + s * ca - t * sa) * k) - x0, y = Math.floor((L.y + s * sa + t * ca) * k) - y0, i = (y * w + x) * 4;
-    return x < 0 || y < 0 || x >= w || y >= h ? null : Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 40;
+    if (x < 0 || y < 0 || x >= w || y >= h) return null;
+    const q = tone(s);
+    return Math.abs(d[i] - q[0]) + Math.abs(d[i + 1] - q[1]) + Math.abs(d[i + 2] - q[2]) > 40;
   };
   const row = t => { let n = 0; for (let s = s0; s <= s1; s += 1 / k) if (inked(s, t)) n++; return n; };
   const gap = (from, to) => {  // the middle of the first empty stretch on the way from one height to another
@@ -1133,8 +1143,9 @@ function space(e, o) {         // make the text on screen as wide as it will be 
 const lacking = o => FONTS[o.font] ? [...new Set(o.text)].filter(c => /\S/.test(c) && !FONTS[o.font].enc.has(c) && !scriptOf(c)) : [];
 
 function textFor(p, n) {       // the text object that stands in for line n of a page
-  const v = V.get(p.id), L = v.lines[n], [flat, ink] = sample(v, p, lineBox(L)), bg = L.ocr ? paperAt(v, p, lineBox(L)) : flat;
-  const o = {id: uid(), t: 'text', line: n, r: L.r, text: L.text, size: L.size, font: L.own || L.font, b: L.b, i: L.i, ...(L.fat > .005 && {fat: Math.round(Math.min(L.fat, .08) * 1e4) / 1e4}), color: ink, cover: patch(v, p, L, v.rules, bg)};
+  const v = V.get(p.id), L = v.lines[n], [flat, ink] = sample(v, p, lineBox(L)), bg = L.ocr ? paperAt(v, p, lineBox(L)) : flat, shade = L.ocr && shadeOf(v, p, lineBox(L));
+  const o = {id: uid(), t: 'text', line: n, r: L.r, text: L.text, size: L.size, font: L.own || L.font, b: L.b, i: L.i, ...(L.fat > .005 && {fat: Math.round(Math.min(L.fat, .08) * 1e4) / 1e4}), color: ink, cover: patch(v, p, L, v.rules, bg, shade)};
+  if (shade) { const {x, y, w, h} = lineBox(L); o.cover.shade = {x, y, w, h, s: shade}; }
   if (L.own) {                 // same font, same size; spread the words as they were (justified text)
     o.own = L.own;
     o.size = Math.round(L.size * 100) / 100;
@@ -1215,7 +1226,7 @@ function covers(p) {
   return covered(p).flatMap(({cover}) => cover.parts.map(c => {
     const d = document.createElement('div');
     d.className = 'cover';     // a big box made small: a small one is rounded to whole screen pixels, badly at 125% display scaling
-    d.style.cssText = `position:absolute;left:0;top:0;width:1000px;height:1000px;transform-origin:0 0;transform:translate(${c.x}px,${c.y}px) rotate(${cover.r}deg) scale(${c.w / 1000},${c.h / 1000});background:${cover.color}`;
+    d.style.cssText = `position:absolute;left:0;top:0;width:1000px;height:1000px;transform-origin:0 0;transform:translate(${c.x}px,${c.y}px) rotate(${cover.r}deg) scale(${c.w / 1000},${c.h / 1000});background:${cover.shade ? shadeCss(shadePart(cover, c)) : cover.color}`;
     return d;
   }));
 }
@@ -1240,7 +1251,7 @@ function objEl(o, live) {
     e.textContent = o.text;
     space(e, o);
     if (!o.text) e.hidden = true;
-  } else if (o.t === 'hl' || o.t === 'white') s.background = o.color;
+  } else if (o.t === 'hl' || o.t === 'white') s.background = o.shade ? shadeCss(shadeCanvas(o.shade, [0, 0, 1, 1], o.w, o.h)) : o.color;
   else if (o.t === 'img') { const i = new Image(); i.src = assets[o.key].url; i.alt = ''; i.draggable = false; e.append(i); }
   else if (isStroke(o)) {
     e.classList.add('path');
@@ -1357,8 +1368,9 @@ function tellFont(o) {         // say, once, if changed text can't be in its own
 function wrap(p, o) {          // fit an edited line into its paragraph
   const more = rewrap(p, o);
   if (sel === o.id && (!o.text || !p.objs.includes(o))) sel = null;
-  if (more > 0 && bumps(p, o)) toast(`This paragraph is now ${more > 1 ? more + ' lines' : 'a line'} longer and runs into what is below it. Shorten it, or make the text smaller.`);
-  else if (o.cover && look(o) !== o.was && overCell(p, o)) toast('This is now wider than its table cell. Make the text smaller to fit.');
+  if (more > 0) tellRoom(p, o, more, bumps(p, o));
+  if (more > 0 && bumps(p, o)) return;
+  if (o.cover && look(o) !== o.was && overCell(p, o)) toast('This is now wider than its table cell. Make the text smaller to fit.');
   else if (o.cover && look(o) !== o.was && tooLong(p, o)) toast('This line is now too long for the page. Make the text smaller, or press Enter to continue on a new line.');
 }
 function removeSel() {
@@ -1501,7 +1513,7 @@ function endDrag() {
     if (!made) return;
     if ('rect ellipse line arrow'.includes(tool)) { setTool('edit'); sel = made.id; }
     if (tool === 'white' || tool === 'hl') sel = made.id;   // to adjust it. The tool stays, for the next one
-    if (made.paper) made.color = paperAt(V.get(p.id), p, made);
+    if (made.paper) onPaper(p, made);
     drawObjs(p);
     commit();
     props();
@@ -1509,7 +1521,7 @@ function endDrag() {
   }
   if (!moved && o.t === 'text' && openPara(p, o, drag0.at)) return;
   if (!moved && again && o.t === 'text') return startEdit(p, o);
-  if (moved) { if (o.paper) { o.color = paperAt(V.get(p.id), p, o); drawObjs(p); } commit(); props(); }
+  if (moved) { if (o.paper) { onPaper(p, o); drawObjs(p); } commit(); props(); }
 }
 view.addEventListener('pointerup', endDrag);
 function dropDrag() {          // the browser took the finger's movement for scrolling, or a second finger came down: nothing was meant to happen
@@ -1615,7 +1627,7 @@ function setProp(k, v, done) {
     if (done) commit();
   }
   const def = style[kind(o ? o.t : tool)];
-  if (k === 'color' && kind(o ? o.t : tool) === 'white') { def.paper = false; if (o) o.paper = false; if ($('pPaper')) $('pPaper').checked = false; }
+  if (k === 'color' && kind(o ? o.t : tool) === 'white') { def.paper = false; if (o) { o.paper = false; delete o.shade; } if ($('pPaper')) $('pPaper').checked = false; }
   if (def && !(o && o.cover)) { def[k] = v; if (k === 'font' && FONTS[v]) { def.b = FONTS[v].b; def.i = FONTS[v].i; } if (o?.t === 'text') Object.assign(def, {font: o.font, b: o.b, i: o.i, fat: o.fat || 0}); else if (k === 'b' || k === 'font') def.fat = 0; }
 }
 const readProp = e => e.target.type === 'number' ? clamp(+e.target.value || +e.target.min, +e.target.min, +e.target.max) : e.target.value;
@@ -1624,7 +1636,7 @@ $('props').addEventListener('change', e => {
   if ('paper' in e.target.dataset) {   // a white-out in the colour of the paper around it, or white
     const [p, o] = selected(), on = e.target.checked;
     style.white.paper = on; if (!on) style.white.color = '#ffffff';
-    if (o) { o.paper = on; o.color = on ? paperAt(V.get(p.id), p, o) : '#ffffff'; drawObjs(p); commit(); }
+    if (o) { o.paper = on; if (on) onPaper(p, o); else { o.color = '#ffffff'; delete o.shade; } drawObjs(p); commit(); }
     props();
     return;
   }
@@ -1653,11 +1665,12 @@ function compare(on) {         // show the pages as they were, with the changed 
   finish();
   $('app').classList.toggle('orig', on);
   $('cmp').setAttribute('aria-pressed', on);
+  for (const p of S.pages) if (p.down) { const v = V.get(p.id); Object.assign(v, {scale: 0, fields: null}); if (v.near) paint(v); }   // as it was before anything moved down
   S.pages.forEach(drawFields);
   props();
 }
 function ready() {             // what can be undone and compared, also while typing
-  $('cmp').disabled = !S.pages.some(p => p.fill || tidy(p.objs).length);
+  $('cmp').disabled = !S.pages.some(p => p.fill || p.down || tidy(p.objs).length);
   $('undo').disabled = hi <= 0 && stateNow() === hist[hi];
 }
 function bar() {
@@ -1904,7 +1917,9 @@ function lettersOf({fnArray, argsArray}, start, fontOf, unwanted) {   // per tex
       case O.nextLine: move(0, -g.tl); break;
       case O.showText: {
         if (note) break;
-        const m = mul(g.m, g.tm), fat = g.mode % 4 === 2 && g.ink === g.line ? Math.max(g.lw * Math.sqrt(Math.abs(g.m[0] * g.m[3] - g.m[1] * g.m[2])), .1) : 0, unit = (fontOf(g.font)?.fontMatrix?.[0] || .001) * 1000, show = [];
+        const show = [];
+        show.tm = mul(g.tm, [1, 0, 0, 1, g.x, g.y]); show.lineTm = mul(g.tm, [1, 0, 0, 1, g.lx, g.ly]);   // where it starts, and where its line does
+        const m = show.m = mul(g.m, g.tm), fat = g.mode % 4 === 2 && g.ink === g.line ? Math.max(g.lw * Math.sqrt(Math.abs(g.m[0] * g.m[3] - g.m[1] * g.m[2])), .1) : 0, unit = (fontOf(g.font)?.fontMatrix?.[0] || .001) * 1000;
         for (const q of a[0]) {
           if (typeof q === 'number') { g.x -= q / 1000 * g.size * g.th; continue; }
           const gap = (q?.width || 0) * unit + (g.tc + (q?.isSpace ? g.tw : 0)) * 1000 / (g.size || 1), wide = gap / 1000 * g.size * g.th;
@@ -2065,7 +2080,7 @@ function rewrite(doc, node, start, shows, photos, swaps = []) {   // takes them 
 }
 
 async function cleanOut(doc, node, p) {   // returns the ids of the objects whose original is really gone, and what saves it
-  const pg = await docs[p.src].pdf.getPage(p.idx + 1), start = pg.getViewport({scale: 1}).transform, lines = await linesFor(p), marks = await marksOf(pg), {pics} = marks;
+  const pg = await sourceOf(p), start = pg.getViewport({scale: 1}).transform, lines = await linesFor(p), marks = await marksOf(pg), {pics} = marks;
   const olds = p.objs.filter(o => o.cover && o.line != null).map(o => lines[o.line]), whites = p.objs.filter(o => o.t === 'white'), photos = p.objs.filter(o => o.cover && o.pic != null);
   const veiled = new Set();    // lines with invisible text: what one sees there is a picture, and that stays
   const shows = lettersOf(await pg.getOperatorList(), start, name => { try { return pg.commonObjs.get(name); } catch { return null; } }, (font, at, mid, unseen) =>
@@ -2086,7 +2101,7 @@ async function cleanOut(doc, node, p) {   // returns the ids of the objects whos
 const covering = p => p.src >= 0 && p.objs.some(o => o.cover || o.t === 'white');
 async function leftover(p) {   // is something still in the file under a cover or a white-out, that only a picture of the page would remove?
   if (!covering(p)) return false;
-  const r = await cleanOut(docs[p.src].lib, docs[p.src].lib.getPage(p.idx).node, p);
+  const lib = p.down ? (await movedPage(p)).lib : docs[p.src].lib, r = await cleanOut(lib, lib.getPage(p.down ? 0 : p.idx).node, p);
   return !r || p.objs.some(o => (o.cover || o.t === 'white') && !r.gone.has(o.id));
 }
 
@@ -2119,11 +2134,12 @@ async function build(flatten, pages = S.pages) {
     if (an instanceof PDFArray) for (const a of an.asArray()) { const d = out.context.lookup(a); if (d instanceof PDFDict) d.set(N('P'), pg.ref); }
     const vp = p.src < 0 ? null : (await docs[p.src].pdf.getPage(p.idx + 1)).getViewport({scale: 1});
     const toPdf = vp ? (x, y) => vp.convertToPdfPoint(x, y) : (x, y) => [x, p.h - y];
+    if (p.down && vp) await applyDown(out, pg.node, p);
     const clean = covering(p) ? await cleanOut(out, pg.node, p) : null;
     await clean?.save();
     if (vp) dropFields(out, pg.node, p, vp).forEach(q => dropped.add(q));
     if (p.fill && vp) await fillFields(out, pg.node, p, fonts, pics);
-    for (const o of covered(p)) if ((!clean?.gone.has(o.id) || o.cover.struck)) for (const c of o.cover.parts) await write(out, pg, toPdf, {...c, r: o.cover.r, color: o.cover.color, t: 'white'}, fonts, pics);
+    for (const o of covered(p)) if ((!clean?.gone.has(o.id) || o.cover.struck)) for (const c of o.cover.parts) await write(out, pg, toPdf, {...c, r: o.cover.r, color: o.cover.color, t: 'white', pic: shadePart(o.cover, c)}, fonts, pics);
     if (p.ocr && vp) await writeRead(out, pg, toPdf, p, fonts);
     for (const o of p.objs) await write(out, pg, toPdf, o, fonts, pics);
     if (p.rot) pg.setRotation(PDFLib.degrees((pg.getRotation().angle + p.rot) % 360));
@@ -2191,8 +2207,11 @@ async function write(doc, pg, toPdf, o, fonts, pics) {
   const [x0, y0] = at(0, 0), [x1, y1] = at(1, 0), rotate = PDFLib.radians(Math.atan2(y1 - y0, x1 - x0));
   const box = (x, y, w, h) => { const [px, py] = at(x, y + h); return {x: px, y: py, width: w, height: h, rotate}; };
 
-  if (o.t === 'white') pg.drawRectangle({...box(0, 0, o.w, o.h), color: rgb(o.color)});
-  else if (o.t === 'hl') pg.drawRectangle({...box(0, 0, o.w, o.h), color: rgb(o.color), blendMode: BlendMode.Multiply});
+  if (o.t === 'white') {
+    pg.drawRectangle({...box(0, 0, o.w, o.h), color: rgb(o.color)});
+    const c = o.pic || (o.shade && shadeCanvas(o.shade, [0, 0, 1, 1], o.w, o.h));
+    if (c) pg.drawImage(await doc.embedPng(c.toDataURL()), box(0, 0, o.w, o.h));
+  } else if (o.t === 'hl') pg.drawRectangle({...box(0, 0, o.w, o.h), color: rgb(o.color), blendMode: BlendMode.Multiply});
   else if (o.t === 'rect') pg.drawRectangle({...box(o.sw / 2, o.sw / 2, Math.max(0, o.w - o.sw), Math.max(0, o.h - o.sw)),
     borderColor: rgb(o.color), borderWidth: o.sw, ...(o.fill && {color: rgb(o.fill)})});
   else if (o.t === 'ellipse') {

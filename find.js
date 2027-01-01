@@ -17,7 +17,7 @@ async function runsOf(p) {     // the text of a page as it is now: a list of {id
     if (run.text.trim()) out.push(run);
   };
   if (p.src >= 0) {
-    const pg = await docs[p.src].pdf.getPage(p.idx + 1), lines = await linesFor(p), {rules} = await marksFor(p);
+    const pg = await sourceOf(p), lines = await linesFor(p), {rules} = await marksFor(p);
     for (const para of parasOf(lines, rules, p)) {
       const list = [], at = o => { const [dx, dy] = rot(0, baseline(o) * o.size, o.r); return rot(o.x + dx, o.y + dy, -para.r)[0]; };
       const count = Math.max(para.rows.length, ...own.filter(o => o.at?.[0] === para.id).map(o => o.at[1] + 1));

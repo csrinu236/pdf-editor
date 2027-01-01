@@ -285,7 +285,7 @@ function closePara() {
   if (V.get(p.id) !== st.v) return;   // another file is open by now
   const run = M.rows.flatMap(r => r.runs), more = M.rows.length - st.para.rows.length, changed = p.objs.filter(q => st.mine(q) && q.text.trim() && (!q.cover || look(q) !== q.was));
   for (const q of changed) tellFont(q);
-  if (more > 0 && changed.length && bumps(p, changed[0])) toast(`This paragraph is now ${more > 1 ? more + ' lines' : 'a line'} longer and runs into what is below it. Shorten it, or make the text smaller.`);
+  if (more > 0 && changed.length) { const hits = bumps(p, changed[0]); if (hits || M.past.length) tellRoom(p, changed[0], more, hits); }
   if (!p.objs.some(q => q.id === sel) || !run.length) sel = null;
   drawObjs(p);
   drawThumb(p);
