@@ -3,25 +3,62 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<title>PDF editor</title>
+<title>PDF editor: change the text in a PDF, free and private</title>
+<meta name="description" content="Change existing text in a PDF, edit scans, fill in and sign. Free, in your browser, and your file is never uploaded.">
+<link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
 <section id="start">
+  <div class="top">
+    <span class="brand"><img src="icon.svg" alt="" width="34" height="34"> PDF editor</span>
+    <span class="grow"></span>
+    <a href="#how">How it works</a><a href="#what">Features</a><a href="#ask">Questions</a><a href="https://github.com/csrinu236/pdf-editor" target="_blank" rel="noopener">GitHub</a>
+  </div>
+  <div class="hero">
+    <h1>Online PDF editor</h1>
+    <p>Change the text in a PDF for free. Fill in, sign and edit scans too.</p>
+  </div>
   <div id="drop">
-    <h1>Edit a PDF</h1>
-    <p>Drop a file here, or choose one. Change its text and photos, fill in forms, or read the text of scans, also in Telugu and Hindi. It opens in this browser tab and is never uploaded. Your changes are backed up in this browser as you work.</p>
+    <button id="openBtn" class="main"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l5 5v13H6zM14 3v5h5M12 18v-6M9.5 14.5l2.5-2.5 2.5 2.5"/></svg>Choose PDF file</button>
+    <small class="or">or drop it here</small>
     <div class="row">
-      <button id="openBtn" class="main">Choose PDF</button>
-      <button id="photosBtn">Photos to PDF</button>
       <button id="blankBtn">Start with a blank page</button>
+      <button id="photosBtn">Turn photos into a PDF</button>
     </div>
+    <p class="safe"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM9 12l2 2 4-4"/></svg><span><b>Your file is never uploaded.</b> It stays in this browser. No account, no page limit.</span></p>
     <div id="recent" hidden>
       <h2>Continue where you left off</h2>
       <ul id="recentList"></ul>
       <small>These copies are only in this browser. They are removed after 30 days, or a day after you download the PDF.</small>
     </div>
+  </div>
+  <div class="more" id="how">
+    <h2>How to edit a PDF</h2>
+    <ol class="steps">
+      <li><b>Choose your PDF</b><span>It opens right here, in this tab.</span></li>
+      <li><b>Click any text and type</b><span>Or drag it somewhere else. Undo is always there.</span></li>
+      <li><b>Download</b><span>As a PDF or as JPG pictures, with a password if you like.</span></li>
+    </ol>
+  </div>
+  <div class="more" id="what">
+    <h2>What you can do</h2>
+    <ul class="cards">
+      <li><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7V5h14v2M12 5v14M9 19h6"/></svg><b>Change existing text</b><span>Click a line or paragraph and type. Font, size and spacing stay, and words wrap by themselves.</span></li>
+      <li><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></svg><b>Drag anything</b><span>Move titles, paragraphs and photos. What is below a paragraph can make room with one click.</span></li>
+      <li><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 9h8M8 12h8M8 15h5"/></svg><b>Edit scans</b><span>Reads English, Telugu and Hindi from scanned pages, so that you can change the words.</span></li>
+      <li><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg><b>Find and replace</b><span>Every match is listed with the words around it. You choose which ones to replace.</span></li>
+      <li><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17c3-9 6-11 7-9s-3 9-1 9 3-4 5-4 1 3 5 3M4 21h16"/></svg><b>Fill in and sign</b><span>Fill in form fields. Draw, type or upload your signature.</span></li>
+      <li><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l5 5v13H6zM14 3v5h5M9 14h7M9 17h5"/></svg><b>Pages and size</b><span>Join, reorder, turn and delete pages. Save in the size you need, for example 200 KB.</span></li>
+    </ul>
+  </div>
+  <div class="more" id="ask">
+    <h2>Questions</h2>
+    <details><summary>Is my file uploaded?</summary><p>No. The editor runs inside your browser, and there is no server that receives your file. After the first visit it even works without the internet.</p></details>
+    <details><summary>Is it really free?</summary><p>Yes. There is no account, no page limit and no limit on files per hour. Very large files depend on the memory of your computer.</p></details>
+    <details><summary>Is deleted text really gone?</summary><p>Yes, it is taken out of the downloaded file. If something can’t be taken out separately, the editor tells you before you download.</p></details>
+    <details><summary>What can’t it do?</summary><p>It doesn’t convert to Word or Excel, and it doesn’t create form fields or links. Reading scans can make mistakes, so check names and numbers.</p></details>
   </div>
 </section>
 
