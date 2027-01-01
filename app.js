@@ -703,13 +703,7 @@ function sample(v, p, b) {     // background and text colour of a box, read from
     for (const i of list) { const key = d[i] << 16 | d[i + 1] << 8 | d[i + 2], c = (n.get(key) || 0) + 1; n.set(key, c); if (c > top) { top = c; best = i; } }
     return [d[best], d[best + 1], d[best + 2]];
   };
-  const edge = [], all = [];
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = (y * w + x) * 4;
-    all.push(i);
-    if (!x || !y || x === w - 1 || y === h - 1) edge.push(i);
-  }
-  const bg = most(edge), far = i => Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]);
+  const all = Array.from({length: w * h}, (_, i) => i * 4), bg = most(all), far = i => Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]);   // of the whole box: its edge can lie on the lines of a table
   let max = 0;
   for (const i of all) max = Math.max(max, far(i));
   const ink = max < 30 ? [17, 17, 17] : most(all.filter(i => far(i) >= max * .85));
