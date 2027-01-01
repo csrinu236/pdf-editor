@@ -4,6 +4,7 @@
   "scripts": {
     "test": "node --test --test-concurrency=4 --test-reporter=spec \"tests/*.test.mjs\"",
     "make-pdfs": "node tests/make-pdfs.mjs",
-    "phone": "node tools/serve.mjs"
+    "phone": "node tools/serve.mjs",
+    "pictures": "node tools/pictures.mjs"
   }
 }
