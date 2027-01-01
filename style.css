@@ -213,4 +213,4 @@ small{display:block;color:var(--dim);font-size:13.5px;margin-top:3px}
 #app.brush .line,#app.brush #pages .o.text{cursor:copy}
 #props .sample{white-space:nowrap;padding:0 4px}
 #toast.asks{pointer-events:auto;display:flex;align-items:center;gap:14px;width:max-content}
-#toast button{padding:5px 12px;border:0;border-radius:6px;background:#ffe600;color:#111;font:inherit;font-weight:600;cursor:pointer;white-space:nowrap}
+#toast button{flex:none;width:auto;padding:5px 12px;border:0;border-radius:6px;background:#ffe600;color:#111;font:inherit;font-weight:600;cursor:pointer;white-space:nowrap}
