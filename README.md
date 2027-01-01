@@ -93,6 +93,25 @@ Every match is listed with the words around it. Untick the ones you want to keep
 - It is tested mainly in Chrome, a little in Firefox, and not yet on real phones.
 - Only change documents that you are allowed to change.
 
+## Why does it ask for a password?
+
+Some PDFs, such as payslips, bank statements and certificates, are locked by whoever made them. A PDF can have two passwords:
+
+| Password | What it allows | Who has it |
+|---|---|---|
+| To open it | Reading the file | You, usually |
+| To change it | Editing the file | Whoever made it, such as the payroll team or the bank |
+
+If a PDF is locked against changes, the editor asks for the second one. The password that only opens the file is not enough. This is on purpose: the editor respects the lock and does not get around it.
+
+**What you can do instead**
+
+- **Something in it is wrong:** ask whoever made it for a corrected version. That is also the only one that others will accept.
+- **You want to hide details before you share it:** ask them for a version without those details.
+- **You want to add a note or a signature:** put it on a separate page and send both files.
+
+Passing off a changed payslip, statement or certificate as the original can be forgery.
+
 ## Run it yourself
 
 Download this repository and open `index.html`. There is nothing to install or build.
