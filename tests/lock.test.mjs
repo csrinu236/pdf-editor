@@ -24,6 +24,7 @@ const download = async pass => {
   return was;
 };
 const reads = pass => b.run(async pass => { const data = new Uint8Array(await offered[0].blob.arrayBuffer()); try { const d = await openPdf({data, password: pass}), t = await (await d.getPage(1)).getTextContent(); return t.items.map(i => i.str).join('').replace(/\s/g, ''); } catch (e) { return e.name; } }, pass);
+const inspect = pass => b.run(async pass => { const data = new Uint8Array(await offered[0].blob.arrayBuffer()); const r = await qpdf(data, '--password=' + pass, '--json', '--json-key=encrypt'); return r.out ? JSON.parse(new TextDecoder().decode(r.out)).encrypt : r.said; }, pass);
 
 test('a PDF that needs a password to open: asked, wrong, right, edited, and locked again', async () => {
   await b.open('deed');
@@ -55,6 +56,33 @@ test('locked against changes: only with the password that allows them', async ()
   assert.deepEqual(await b.run(() => [docs[0] === lastDoc, S.pages.length, $('toast').classList.contains('show')]), [true, 2, false], 'cancelling leaves everything as it was');
   await lock('--encrypt', '', 'the author', '256', '--'); await opened();   // no password to open it, and it may be changed: nothing to ask
   assert.deepEqual(await b.run(() => [docs[0].held, docs[0].pass]), [false, '']);
+  quiet();
+});
+
+test('lock it so anyone can open it but only the password holder can edit it', async () => {
+  await b.open('deed'); await b.run(() => $('toast').classList.remove('show'));
+  await b.click('#save'); await b.until(() => $('saveDlg').open);
+  assert.equal(await b.run(() => $('changeRow').hidden), false, 'the field is there for a PDF');
+  await b.run(() => { $('saveKind').value = 'jpg'; saveOptions(); });
+  assert.equal(await b.run(() => $('changeRow').hidden), true, 'but not when saving pictures');
+  await b.run(() => { $('saveKind').value = 'pdf'; saveOptions(); offered.length = 0; $('savePass').value = ''; $('changePass').value = 'only me'; });
+  await b.click('#saveOk'); await b.until(() => offered.length && !$('saveDlg').open);
+  assert.ok((await reads()).includes('DEEDOFEXAMPLE'), 'anyone can open it, without a password');
+  const open = await inspect(''), owner = await inspect('only me');
+  assert.equal(open.ownerpasswordmatched, false);
+  assert.equal(open.capabilities.modifyother, false, 'it may not be edited without the password');
+  assert.equal(owner.ownerpasswordmatched, true, 'the change password unlocks editing');   // qpdf still reports the locked permission bits; what matters is that the owner password matches
+  // reopening such a file in the editor: it opens for anyone, but editing needs the change password
+  await b.run(async () => { const data = new Uint8Array(await offered[0].blob.arrayBuffer()); window.lastDoc = docs[0]; savedState = stateNow(); pickFresh = true; window.opening = openFiles([new File([data], 'locked.pdf')], true); });
+  await b.until(() => $('passDlg').open); await b.type('only me'); await b.click('#passDlg .main');
+  await b.until(() => docs[0] !== lastDoc && V.get(S.pages[0].id)?.pics);
+  assert.deepEqual(await b.run(() => [docs[0].held, docs[0].pass]), [true, ''], 'open to all, but held against changes');
+  // the Remove-lock button takes it off, so the next download is free to edit
+  await b.click('#save'); await b.until(() => $('saveDlg').open);
+  assert.equal(await b.run(() => $('unlockBtn').hidden), false, 'the button is offered for a locked file');
+  await b.run(() => { offered.length = 0; }); await b.click('#unlockBtn'); await b.click('#saveOk');
+  await b.until(() => offered.length && !$('saveDlg').open);
+  assert.equal((await inspect('')).encrypted, false, 'the downloaded copy is no longer locked');
   quiet();
 });
 

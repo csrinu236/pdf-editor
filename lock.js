@@ -32,9 +32,13 @@ async function unlock(name, sealed) {   // returns {bytes, pass, held}: without 
   return {bytes: out, pass: is.pass, held};
 }
 const passTooLong = pass => new TextEncoder().encode(pass.normalize('NFC')).length > 127;   // PDF readers look at no more than that
-async function lockUp(bytes, pass) {
-  pass = pass.normalize('NFC');
-  const {out, said} = await qpdf(bytes, '--encrypt', '--user-password=' + pass, '--owner-password=' + pass, '--bits=256', '--');
+async function lockUp(bytes, open, change = '') {
+  open = open.normalize('NFC'); change = change.normalize('NFC');
+  const owner = change || open;            // editing needs at least the password that opens it
+  const args = ['--encrypt', '--user-password=' + open, '--owner-password=' + owner, '--bits=256'];
+  if (change && change !== open) args.push('--modify=none', '--print=full', '--extract=y');   // opens for anyone, but is marked not to be edited
+  args.push('--');
+  const {out, said} = await qpdf(bytes, ...args);
   if (!out) throw Error('the password could not be set. ' + said);
   return out;
 }
@@ -51,8 +55,10 @@ function askPass(name, change, again) {
   return new Promise((ok, no) => { $('passDlg').onclose = () => $('passDlg').returnValue === 'ok' ? ok($('passText').value) : no(stopped); });
 }
 $('passCancel').onclick = () => $('passDlg').close('');
-$('passShow').onclick = () => {
-  const show = $('savePass').type === 'password';
-  $('savePass').type = show ? 'text' : 'password';
-  $('passShow').textContent = show ? 'Hide' : 'Show';
+const toggleShow = (field, btn) => $(btn).onclick = () => {
+  const show = $(field).type === 'password';
+  $(field).type = show ? 'text' : 'password';
+  $(btn).textContent = show ? 'Hide' : 'Show';
 };
+toggleShow('savePass', 'passShow');
+toggleShow('changePass', 'changeShow');

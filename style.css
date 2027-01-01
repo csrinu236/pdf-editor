@@ -167,7 +167,9 @@ dialog h2{margin:0 0 14px;font-size:22px;line-height:1.1}
 .scanbar button{background:var(--sel);color:#fff;border-radius:6px;padding:6px 12px}
 dialog label{display:flex;gap:10px;align-items:center}
 dialog label.col+label.col{margin-top:12px}
-#passRow{display:flex;gap:8px;align-items:end;margin-top:12px}#passRow label{flex:1;margin:0}#passName{overflow-wrap:anywhere}
+#passRow,#changeRow{display:flex;gap:8px;align-items:end;margin-top:12px}#passRow label,#changeRow label{flex:1;margin:0}#passName{overflow-wrap:anywhere}
+#changeNote{display:block;margin-top:6px;color:var(--dim);font-size:13px}
+#unlockBtn{margin-top:10px;border-color:var(--line)}
 #saveAs{margin-top:12px;gap:16px}#saveAs label.col{margin:0;flex:1}
 dialog label.col{flex-direction:column;align-items:stretch;gap:4px}
 #sigOld{display:flex;gap:8px;overflow-x:auto;padding:10px 0 0}

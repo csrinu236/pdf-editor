@@ -112,6 +112,15 @@ If a PDF is locked against changes, the editor asks for the second one. The pass
 
 Passing off a changed payslip, statement or certificate as the original can be forgery.
 
+### Locking your own PDF against editing
+
+On **Download** you can set two passwords:
+
+- **Password to open it** &mdash; nobody can open the file without it (real encryption).
+- **Password to change it** &mdash; anyone can open and read it, but editing needs the password.
+
+If you set only a password to change it and later open that same file here to fix one more thing, the editor asks you for that password before you can edit &mdash; other PDF apps may block editing altogether. Use **Remove the lock from the download** in the Download window to take the lock off again. A password to change it only stops casual editing; it is not strong protection.
+
 ## Run it yourself
 
 Download this repository and open `index.html`. There is nothing to install or build.

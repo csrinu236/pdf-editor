@@ -2321,6 +2321,8 @@ function saveOptions() {       // keep the download window in step with the chos
   const chosen = pagesFrom($('savePages').value), hidden = left.filter(n => chosen?.includes(n)), some = chosen && chosen.length < S.pages.length, same = $('saveName').value === autoName, jpg = $('saveKind').value === 'jpg';
   $('dpiRow').hidden = !jpg; $('sizeRow').hidden = jpg; $('aimRow').hidden = jpg || $('saveSize').value !== 'to';
   $('passRow').hidden = $('passNote').hidden = jpg;
+  $('changeRow').hidden = $('changeNote').hidden = jpg;
+  $('unlockBtn').hidden = jpg || !docs.some(d => d.pass || d.held);
   $('passNote').hidden ||= !(docs.some(d => d.pass || d.held));
   $('saveOk').disabled = !chosen;
   $('pagesBad').hidden = !!chosen;
@@ -2341,13 +2343,20 @@ async function openSave() {
   $('savePages').value = ''; $('saveKind').value = 'pdf'; full = null;
   $('savePass').value = docs[0].lockWith ?? docs.find(d => d.pass)?.pass ?? '';   // a locked PDF doesn't lose its lock unnoticed
   if ($('savePass').type === 'text') $('passShow').click();
-  $('passNote').textContent = docs.some(d => d.pass) ? 'This is the password it was opened with. Clear it to save without one.' : 'It could only be changed with a password. Anyone who can open the downloaded copy can change it.';
+  $('changePass').value = ''; if ($('changePass').type === 'text') $('changeShow').click();
+  $('passNote').textContent = docs.some(d => d.pass) ? 'This is the password it was opened with. Clear it to save without one.' : 'It could only be changed with a password. Downloading removes that; set a password to change it below to lock it again.';
   $('pagesRow').hidden = S.pages.length < 2;
   $('saveName').value = autoName;
   aimAt(saveOptions()).catch(e => console.error(e));
   $('saveDlg').showModal();
   $('saveName').select();
 }
+$('unlockBtn').onclick = () => {   // drop any open or edit lock from the downloaded copy
+  $('savePass').value = $('changePass').value = '';
+  saveOptions();
+  $('passNote').textContent = 'The downloaded copy will have no lock. Save it to apply that.';
+  $('passNote').hidden = false;
+};
 function offer({name, blob}) {   // let the browser download it
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -2358,25 +2367,25 @@ function offer({name, blob}) {   // let the browser download it
 async function save() {
   const b = $('saveOk'), chosen = saveOptions();
   if (!chosen || !$('saveDlg').open) return;
-  if ($('saveKind').value === 'pdf' && passTooLong($('savePass').value)) { $('passNote').textContent = 'This password is too long for a PDF.'; $('passNote').hidden = false; $('savePass').focus(); return; }
+  if ($('saveKind').value === 'pdf') for (const id of ['savePass', 'changePass']) if (passTooLong($(id).value)) { $('passNote').textContent = 'This password is too long for a PDF.'; $('passNote').hidden = false; $(id).focus(); return; }
   const aimed = !$('aimRow').hidden;
   if (aimed && !aimBytes(1e9)) { $('aimNote').className = 'bad'; $('aimNote').textContent = 'Type the size that it may have, for example 200 KB.'; $('aim').focus(); return; }
   const ready = nearly?.file;
   b.disabled = true; b.textContent = 'Preparing…'; aimTurn++;
   await new Promise(r => setTimeout(r, 30));
   try {
-    const jpg = $('saveKind').value === 'jpg', pass = jpg ? '' : $('savePass').value, name = $('saveName').value.trim().replace(/[\\/:*?"<>|]/g, '-') || 'edited', pages = chosen.map(n => S.pages[n]);
+    const jpg = $('saveKind').value === 'jpg', pass = jpg ? '' : $('savePass').value, change = jpg ? '' : $('changePass').value, name = $('saveName').value.trim().replace(/[\\/:*?"<>|]/g, '-') || 'edited', pages = chosen.map(n => S.pages[n]);
     const size = SIZES[$('saveSize').value], page = (n, all, round) => { b.textContent = round ? `Step ${round}` + (all > 1 ? `, page ${n} of ${all}…` : '…') : all > 1 ? `Page ${n} of ${all}…` : b.textContent; };
     let note = '', most = 0, miss = false, coarse = false;
     const pdf = async bytes => {
       if (size) { const was = bytes.length; bytes = await shrink(bytes, size, page); note = bytes.length < was * .97 ? `${sizeText(bytes.length)} instead of ${sizeText(was)}` : 'This PDF is already as small as it gets'; }
       if (aimed) {
-        const was = bytes.length, r = await shrinkTo(bytes, most = aimBytes(was), page, async q => pass ? lockUp(q, pass) : q);
+        const was = bytes.length, r = await shrinkTo(bytes, most = aimBytes(was), page, async q => (pass || change) ? lockUp(q, pass, change) : q);
         miss = r.miss; coarse = r.dpi;
         note = `${sizeText(r.out.length)} instead of ${sizeText(was)}` + (r.dpi && r.dpi < 90 ? '. The pictures are coarse now: check that you can still read them.' : '');
         return r.out;
       }
-      return pass ? lockUp(bytes, pass) : bytes;
+      return (pass || change) ? lockUp(bytes, pass, change) : bytes;
     };
     const file = ready || (jpg ? await pagesAsJpg(pages, +$('saveDpi').value, name, n => page(n, pages.length))
       : {name: name + '.pdf', blob: new Blob([await pdf(await fullPdf(chosen))], {type: 'application/pdf'})});

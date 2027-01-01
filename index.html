@@ -58,7 +58,7 @@
     <details><summary>Is my file uploaded?</summary><p>No. The editor runs inside your browser, and there is no server that receives your file. After the first visit it even works without the internet.</p></details>
     <details><summary>Is it really free?</summary><p>Yes. There is no account, no page limit and no limit on files per hour. Very large files depend on the memory of your computer.</p></details>
     <details><summary>Is deleted text really gone?</summary><p>Yes, it is taken out of the downloaded file. If something can’t be taken out separately, the editor tells you before you download.</p></details>
-    <details><summary>Why does it ask for a password?</summary><p>Whoever made the PDF has locked it, as is usual for payslips and bank statements. To change it you need their password for changes, and the one that only opens the file is not enough. If something in it is wrong, ask them for a corrected version.</p></details>
+    <details><summary>Why does it ask for a password?</summary><p>Whoever made the PDF has locked it, as is usual for payslips and bank statements. To change it you need their password for changes, and the one that only opens the file is not enough. You can lock your own PDFs the same way in the Download window, and take the lock off again there.</p></details>
     <details><summary>What can’t it do?</summary><p>It doesn’t convert to Word or Excel, and it doesn’t create form fields or links. Reading scans can make mistakes, so check names and numbers.</p></details>
   </div>
 </section>
@@ -145,6 +145,9 @@
     <small id="aimNote" role="status"></small></div>
   <div id="passRow"><label class="col">Password to open it <input id="savePass" type="password" autocomplete="new-password" placeholder="None"></label><button id="passShow" type="button">Show</button></div>
   <small id="passNote" hidden></small>
+  <div id="changeRow"><label class="col">Password to change it <input id="changePass" type="password" autocomplete="new-password" placeholder="None"></label><button id="changeShow" type="button">Show</button></div>
+  <small id="changeNote">Set this so anyone can open the PDF but only you can edit it. This stops casual editing in most apps &mdash; it is not strong protection, and someone determined can remove it.</small>
+  <button id="unlockBtn" type="button" hidden>Remove the lock from the download</button>
   <label id="flatRow"><input type="checkbox" id="flat">
     <span>Also remove what is hidden on <span id="flatPages"></span>
       <small>Old text you changed, and what pictures show under a white-out or edit, is taken out of the file by itself. Here is something else under it, such as a drawing, that can't be taken out separately. Tick this to save those pages as pictures instead: nothing hidden is left, but their text can't be selected.</small></span></label>
