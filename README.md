@@ -103,4 +103,8 @@ Download this repository and open `index.html`. There is nothing to install or b
 | `npm test` | Runs 149 tests in a real Chrome (needs Node 22 and Chrome) |
 | `npm run pictures` | Makes the pictures on this page again |
 
-It is plain HTML, CSS and JavaScript, without a framework, and stands on [pdf.js](https://mozilla.github.io/pdf.js/), [pdf-lib](https://pdf-lib.js.org/), [qpdf](https://qpdf.org/), [HarfBuzz](https://harfbuzz.github.io/), [Tesseract](https://github.com/tesseract-ocr/tesseract) and the [Noto fonts](https://fonts.google.com/noto). Their licences are in [lib/licenses](lib/licenses).
+It is plain HTML, CSS and JavaScript, without a framework, and stands on [pdf.js](https://mozilla.github.io/pdf.js/), [pdf-lib](https://pdf-lib.js.org/), [qpdf](https://qpdf.org/), [HarfBuzz](https://harfbuzz.github.io/), [Tesseract](https://github.com/tesseract-ocr/tesseract) and the [Noto fonts](https://fonts.google.com/noto).
+
+## Licence
+
+[MIT](LICENSE): use it, change it and share it, as long as the copyright notice stays with it. The libraries and fonts in `lib` keep their own licences, see [lib/licenses](lib/licenses).

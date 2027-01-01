@@ -1,6 +1,7 @@
 {
   "name": "pdf-editor",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "test": "node --test --test-concurrency=4 --test-reporter=spec \"tests/*.test.mjs\"",
     "make-pdfs": "node tests/make-pdfs.mjs",
